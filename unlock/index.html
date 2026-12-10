@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Quote the post to subscribe</title>
+  <meta name="description" content="Quote Mohammed Owais's post, or publish one that includes its link, to get the weekly early-stage startup list.">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main>
+    <p class="kicker">Weekly sourcing report</p>
+    <h1>Quote the post, then subscribe.</h1>
+    <p class="lede">
+      Mohammed Owais sends a Monday note of startups that recently raised from funds
+      such as South Park Commons, Sequoia, and a16z. Paste the link to your quote
+      post, or to a post that includes his link, and the subscribe form shows up here.
+    </p>
+    <p class="fine">
+      A plain repost can’t be checked. The public embed X provides doesn’t include those,
+      so a quote or a post with the link is what works. There’s no deadline and no limited list.
+    </p>
+
+    <section id="setup" class="card" hidden>
+      <h2>The post link isn’t set yet.</h2>
+      <p>
+        In <code>unlock/config.json</code>, set <code>targetPostUrl</code> to the X post
+        people should quote. It looks like <code>https://x.com/dumbdevowais/status/123…</code>.
+        Then redeploy the page.
+      </p>
+    </section>
+
+    <section id="gate" class="card" hidden>
+      <p class="label">Quote this post, or include this link in your own post</p>
+      <a id="target-link" class="target" href="" target="_blank" rel="noopener"></a>
+      <form id="check-form">
+        <label for="post-url">Link to your post</label>
+        <input id="post-url" name="post-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://x.com/you/status/…" required>
+        <button id="check-button" type="submit">Check my post</button>
+      </form>
+      <p id="status" class="status" role="status"></p>
+    </section>
+
+    <section id="unlocked" class="card unlocked" hidden>
+      <h2>Here’s the form.</h2>
+      <p>
+        Submitting it adds you to the Monday company list: the fund or program, the startup,
+        and a website when we have one. Founder names and profile links stay off that email.
+      </p>
+      <div class="actions">
+        <a id="subscribe" class="button" target="_blank" rel="noopener">Open the subscribe form</a>
+        <a id="follow" class="button secondary">Follow @dumbdevowais</a>
+      </div>
+    </section>
+
+    <noscript>
+      <p class="card">This page needs JavaScript to check the post with X’s public embed endpoint.</p>
+    </noscript>
+  </main>
+  <script src="app.js"></script>
+</body>
+</html>

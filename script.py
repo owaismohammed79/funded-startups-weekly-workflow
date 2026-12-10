@@ -1,4 +1,6 @@
+import html
 import os
+import sys
 import time
 import json
 import re
@@ -40,6 +42,15 @@ if missing:
         "Set these as GitHub Actions secrets before running."
     )
 
+# Owais keeps the founder-level report. Everyone else on the form sheet gets
+# the company list only. OWNER_EMAIL (comma-separated) and RECEIVER_EMAIL are
+# treated as his inboxes too. The built-in address is the one the live report
+# is delivered to today.
+BUILTIN_OWNER_EMAILS = {"mohammedowais.dev@gmail.com"}
+
+FULL_REPORT_SUBJECT = "High-Signal Sourcing Pipeline: Early Stage Founders"
+COMPANY_REPORT_SUBJECT = "Weekly Sourcing Report: Early-Stage Startups"
+
 groq_client = Groq(api_key=GROQ_API_KEY)
 tavily_client = TavilyClient(api_key=TAVILY_API_KEY)
 
@@ -77,10 +88,10 @@ _yc_directory_cache = None
 
 
 def get_yc_directory() -> dict:
-    """Loads name->slug map from yc-oss/api (free, unofficial, daily-refreshed mirror
-    of YC's own Algolia index). Cached for the life of the process - one fetch per run,
-    not per startup. NOTE: this index has slugs/metadata only, no founder data -
-    founders come from fetch_yc_founders() below."""
+    """Loads name -> {slug, website} from yc-oss/api (free, unofficial, daily-refreshed
+    mirror of YC's own Algolia index). Cached for the life of the process - one fetch
+    per run, not per startup. Founders still come from fetch_yc_founders(); website is
+    only the company homepage already sitting on that same payload."""
     global _yc_directory_cache
     if _yc_directory_cache is not None:
         return _yc_directory_cache
@@ -88,10 +99,15 @@ def get_yc_directory() -> dict:
         resp = requests.get(YC_OSS_ALL_URL, headers=YC_REQUEST_HEADERS, timeout=YC_REQUEST_TIMEOUT)
         resp.raise_for_status()
         companies = resp.json()
-        _yc_directory_cache = {
-            normalize_text(c.get("name", "")).lower(): c.get("slug")
-            for c in companies if c.get("slug") and c.get("name")
-        }
+        mapped = {}
+        for company in companies:
+            name = company.get("name")
+            slug = company.get("slug")
+            if not name or not slug:
+                continue
+            website = (company.get("website") or "").strip() or None
+            mapped[normalize_text(name).lower()] = {"slug": slug, "website": website}
+        _yc_directory_cache = mapped
         print(f"    [+] YC directory loaded: {len(_yc_directory_cache)} companies indexed.")
     except Exception as e:
         print(f"    [!] YC directory fetch failed ({e}); YC-direct lookup disabled for this run.")
@@ -105,13 +121,31 @@ def resolve_yc_slug(startup: str):
         return None
     key = normalize_text(startup).lower()
     if key in directory:
-        return directory[key]
+        return directory[key]["slug"]
     root = company_root(startup).lower()
     if not root:
         return None
-    for name, slug in directory.items():
+    for name, entry in directory.items():
         if root == name or root in name:
-            return slug
+            return entry["slug"]
+    return None
+
+
+def yc_website_for(startup: str):
+    """Homepage from the YC directory already fetched for slug resolution. No extra call."""
+    directory = get_yc_directory()
+    if not directory:
+        return None
+    key = normalize_text(startup).lower()
+    entry = directory.get(key)
+    if entry and entry.get("website"):
+        return canonicalize_website(entry["website"])
+    slug = resolve_yc_slug(startup)
+    if not slug:
+        return None
+    for item in directory.values():
+        if item.get("slug") == slug and item.get("website"):
+            return canonicalize_website(item["website"])
     return None
 
 
@@ -502,6 +536,102 @@ def company_root(startup: str) -> str:
     return " ".join(tokens) if tokens else startup.strip()
 
 
+# Hosts that show up constantly in funding coverage and are not a startup's site.
+_WEBSITE_HOST_BLOCKLIST = {
+    "linkedin.com", "lnkd.in", "twitter.com", "x.com", "t.co", "facebook.com",
+    "instagram.com", "youtube.com", "youtu.be", "github.com", "medium.com",
+    "substack.com", "techcrunch.com", "crunchbase.com", "bloomberg.com",
+    "reuters.com", "forbes.com", "wsj.com", "nytimes.com", "theinformation.com",
+    "businessinsider.com", "ycombinator.com", "wikipedia.org",
+    "news.ycombinator.com", "producthunt.com", "pitchbook.com", "dealroom.co",
+    "venturebeat.com", "theverge.com", "wired.com", "ft.com", "cnbc.com",
+    "bbc.com", "bbc.co.uk", "economist.com", "fortune.com", "sifted.eu",
+    "tech.eu", "prnewswire.com", "businesswire.com", "globenewswire.com",
+    "google.com", "apple.com", "bit.ly", "buff.ly",
+}
+
+
+def _website_host(url: str) -> str:
+    match = re.match(r"^https?://([^/?#]+)", url.strip(), re.IGNORECASE)
+    if not match:
+        return ""
+    host = match.group(1).lower().strip(".")
+    if host.startswith("www."):
+        host = host[4:]
+    return host
+
+
+def _host_blocked(host: str) -> bool:
+    return any(host == blocked or host.endswith("." + blocked) for blocked in _WEBSITE_HOST_BLOCKLIST)
+
+
+def canonicalize_website(url: str):
+    """Keep a startup homepage as scheme + host. Drops article paths and tracking."""
+    if not url or not isinstance(url, str):
+        return None
+    url = url.strip().rstrip(".,);")
+    if not re.match(r"^https?://", url, re.IGNORECASE):
+        return None
+    host = _website_host(url)
+    if not host or _host_blocked(host) or "." not in host:
+        return None
+    scheme = "http" if url.lower().startswith("http://") else "https"
+    return f"{scheme}://{host}"
+
+
+def website_from_text(startup: str, text: str):
+    """Pick a homepage whose domain actually contains the company name.
+
+    This only looks at text the pipeline already fetched. A TechCrunch URL does
+    not match, so a miss returns None instead of linking a news article.
+    """
+    if not text or not startup:
+        return None
+    compact = re.sub(r"[^a-z0-9]", "", company_root(startup).lower())
+    tokens = [tok for tok in re.split(r"[^a-z0-9]+", company_root(startup).lower()) if len(tok) >= 4]
+    best = None
+    best_score = 0
+    for raw in re.findall(r"https?://[^\s<>\"')\]]+", text):
+        site = canonicalize_website(raw)
+        if not site:
+            continue
+        host = _website_host(site).replace("-", "")
+        score = 0
+        if compact and len(compact) >= 4 and compact in host:
+            score += 5
+        for tok in tokens:
+            if tok in host:
+                score += 3
+        if score > best_score:
+            best_score = score
+            best = site
+    return best
+
+
+def resolve_startup_website(startup: str, fund: str, raw_news: str):
+    """Free signals first (YC directory, then URLs already in the article).
+
+    One basic Tavily search only when both of those miss. Never guesses a
+    domain that doesn't contain the company name.
+    """
+    website = yc_website_for(startup) if fund == "Y Combinator" else None
+    if not website:
+        website = website_from_text(startup, raw_news or "")
+    if not website:
+        print(f"        [~] No homepage in sources already fetched for {startup}. One basic lookup...")
+        looked_up = search_tavily_general(
+            f'"{startup}" official website',
+            search_depth="basic",
+            max_results=5,
+        )
+        website = website_from_text(startup, looked_up or "")
+    if website:
+        print(f"        [+] Website: {website}")
+    else:
+        print(f"        [-] No homepage matched for {startup}. The digest will omit the link.")
+    return website
+
+
 def slug_name_match_score(url: str, founder_name: str) -> float:
     """Fuzzy-matches the founder's name tokens against the profile URL slug.
     This signal is deliberately independent of any search snippet quality -
@@ -785,7 +915,251 @@ def fetch_form_subscribers() -> list:
         print(f"[-] Failed to fetch subscribers from Google Sheets: {e}")
         return []
 
-def cache_latest_report_in_sheet(html_content: str):
+def owner_emails() -> set:
+    emails = {addr.strip().lower() for addr in BUILTIN_OWNER_EMAILS}
+    extra = os.environ.get("OWNER_EMAIL") or ""
+    emails.update(part.strip().lower() for part in extra.split(",") if part.strip())
+    if RECEIVER_EMAIL:
+        emails.add(RECEIVER_EMAIL.strip().lower())
+    return emails
+
+
+def _esc(value) -> str:
+    return html.escape("" if value is None else str(value), quote=True)
+
+
+def format_website_cell(url: str) -> str:
+    site = canonicalize_website(url) if url else None
+    if not site:
+        return "—"
+    host = _esc(_website_host(site))
+    return f"<a href='{_esc(site)}' target='_blank'>{host}</a>"
+
+
+def build_company_table(final_data: list) -> str:
+    """Subscriber digest: fund, startup, homepage. No people, profiles, or scores."""
+    rows = [
+        "<table border='1' cellpadding='10' style='border-collapse: collapse;'>",
+        "<tr><th>Source Context</th><th>Startup</th><th>Website</th></tr>",
+    ]
+    for entry in final_data:
+        rows.append(
+            "<tr>"
+            f"<td>{_esc(entry.get('fund') or 'N/A')}</td>"
+            f"<td>{_esc(entry.get('startup') or 'N/A')}</td>"
+            f"<td>{format_website_cell(entry.get('website'))}</td>"
+            "</tr>"
+        )
+    rows.append("</table>")
+    return "".join(rows)
+
+
+def build_full_table(final_data: list) -> str:
+    rows = [
+        "<table border='1' cellpadding='10' style='border-collapse: collapse;'>",
+        "<tr><th>Source Context</th><th>Startup</th><th>Website</th><th>Founders</th>"
+        "<th>LinkedIn Profiles</th><th>X Handles</th><th>Confidence</th></tr>",
+    ]
+    for entry in final_data:
+        names_list = entry.get("founder_names", [])
+        founder_names_str = ", ".join(str(name) for name in names_list) if names_list else "N/A"
+        linkedin_html = format_links(entry.get("linkedin", []), "LinkedIn")
+        x_html = format_links(entry.get("x_handle", []), "X Profile")
+        confidence_list = entry.get("confidence", [])
+        confidence_str = ", ".join(str(item) for item in confidence_list) if confidence_list else "N/A"
+        rows.append(
+            "<tr>"
+            f"<td>{_esc(entry.get('fund') or 'N/A')}</td>"
+            f"<td>{_esc(entry.get('startup') or 'N/A')}</td>"
+            f"<td>{format_website_cell(entry.get('website'))}</td>"
+            f"<td>{_esc(founder_names_str)}</td>"
+            f"<td>{linkedin_html}</td>"
+            f"<td>{x_html}</td>"
+            f"<td>{_esc(confidence_str)}</td>"
+            "</tr>"
+        )
+    rows.append("</table>")
+    return "".join(rows)
+
+
+def company_email_html(name: str, table_html: str) -> str:
+    return (
+        f"<h2>Hi {_esc(name)},</h2>"
+        "<p>Here is your Weekly Sourcing Report. "
+        "This note lists the fund or program and the startup. "
+        "It does not include founder names or profile links.</p>"
+        + table_html
+    )
+
+
+def owner_email_html(name: str, table_html: str) -> str:
+    return (
+        f"<h2>Hi {_esc(name)},</h2>"
+        "<p>Here is your Weekly Sourcing Report (Verified Early Stage Founders):</p>"
+        + table_html
+    )
+
+
+def split_recipients(subscribers: list, add_missing_owners: bool = False) -> tuple:
+    """Owner inboxes get one full report. Every other address gets one company digest.
+
+    When the sheet has subscribers but Owais's address is missing from it, he is
+    added so the full report still reaches him. Addresses are de-duplicated.
+    """
+    owners = owner_emails()
+    full = []
+    company = []
+    seen = set()
+    for sub in subscribers:
+        email = str(sub.get("email", "")).strip()
+        key = email.lower()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        person = {"email": email, "name": sub.get("name") or "Subscriber"}
+        if key in owners:
+            full.append(person)
+        else:
+            company.append(person)
+    if add_missing_owners:
+        for email in sorted(owners):
+            if email in seen:
+                continue
+            seen.add(email)
+            full.append({"email": email, "name": "Owais"})
+    return full, company
+
+
+def render_emails(final_data: list, subscribers: list, add_missing_owners: bool = False) -> tuple:
+    """Build the messages that would be sent. Does not talk to Brevo or Sheets."""
+    full_table = build_full_table(final_data)
+    company_table = build_company_table(final_data)
+    full_recipients, company_recipients = split_recipients(subscribers, add_missing_owners)
+    messages = []
+    for sub in full_recipients:
+        messages.append({
+            "email": sub["email"],
+            "name": sub["name"],
+            "variant": "full",
+            "subject": FULL_REPORT_SUBJECT,
+            "html": owner_email_html(sub["name"], full_table),
+        })
+    for sub in company_recipients:
+        messages.append({
+            "email": sub["email"],
+            "name": sub["name"],
+            "variant": "company",
+            "subject": COMPANY_REPORT_SUBJECT,
+            "html": company_email_html(sub["name"], company_table),
+        })
+    return messages, company_table
+
+
+def _cell_text(fragment: str) -> str:
+    text = re.sub(r"<br\s*/?>", " ", fragment or "", flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html.unescape(text).strip()
+
+
+def _cell_href(fragment: str):
+    match = re.search(r"""href=['"]([^'"]+)['"]""", fragment or "", flags=re.IGNORECASE)
+    return html.unescape(match.group(1)).strip() if match else None
+
+
+def company_rows_from_html(table_html: str) -> list:
+    """Pull fund, startup, and homepage out of a cached report table.
+
+    Older LatestReport cells include founder names, profile links, and confidence.
+    Those columns are dropped here. A table that is already company-only is kept,
+    including a website link when that column exists.
+    """
+    if not table_html:
+        return []
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", table_html, flags=re.IGNORECASE | re.DOTALL)
+    if not rows:
+        return []
+    header_cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", rows[0], flags=re.IGNORECASE | re.DOTALL)
+    headers = [_cell_text(cell).lower() for cell in header_cells]
+
+    def column(*names):
+        for name in names:
+            if name in headers:
+                return headers.index(name)
+        return None
+
+    fund_i = column("source context")
+    startup_i = column("startup")
+    website_i = column("website")
+    if fund_i is None or startup_i is None:
+        return []
+
+    records = []
+    for row in rows[1:]:
+        cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.IGNORECASE | re.DOTALL)
+
+        def cell(index):
+            if index is None or index >= len(cells):
+                return ""
+            return cells[index]
+
+        startup = _cell_text(cell(startup_i))
+        if not startup:
+            continue
+        website = None
+        if website_i is not None:
+            website = _cell_href(cell(website_i)) or _cell_text(cell(website_i))
+            if website in ("", "—", "-", "N/A", "n/a"):
+                website = None
+        records.append({
+            "fund": _cell_text(cell(fund_i)) or "N/A",
+            "startup": startup,
+            "website": website,
+        })
+    return records
+
+
+def load_json_report(path: str = REPORT_PATH):
+    """Last run's structured output, if this checkout still has the file."""
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[!] Could not read {path} ({exc}).")
+        return None
+    if isinstance(data, list) and data and all(isinstance(item, dict) and item.get("startup") for item in data):
+        return data
+    return None
+
+
+def records_for_cache(json_records, sheet_html: str) -> list:
+    """Sheet HTML first (that is the list last cached), then a local JSON file."""
+    from_sheet = company_rows_from_html(sheet_html or "")
+    if from_sheet:
+        return from_sheet
+    return list(json_records or [])
+
+
+def read_latest_report_cells():
+    """Return (date, html) from LatestReport. Empty strings when the tab is missing."""
+    creds_file = "credentials.json"
+    if not os.path.exists(creds_file):
+        raise FileNotFoundError(creds_file)
+    if not SPREADSHEET_ID:
+        raise RuntimeError("SPREADSHEET_ID is not set")
+    gc = gspread.service_account(filename=creds_file)
+    sh = gc.open_by_key(SPREADSHEET_ID)
+    try:
+        worksheet = sh.worksheet("LatestReport")
+    except gspread.WorksheetNotFound:
+        return "", ""
+    date_value = str(worksheet.acell("A1").value or "").strip()
+    html_value = str(worksheet.acell("A2").value or "").strip()
+    return date_value, html_value
+
+
+def cache_latest_report_in_sheet(html_content: str, report_date: str = None):
     creds_file = "credentials.json"
     if not os.path.exists(creds_file):
         print(f"    [-] Error: '{creds_file}' missing. Cannot update sheet cache.")
@@ -804,80 +1178,107 @@ def cache_latest_report_in_sheet(html_content: str):
         except gspread.WorksheetNotFound:
             worksheet = sh.add_worksheet(title="LatestReport", rows="5", cols="2")
 
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        
+        today_str = (report_date or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
         worksheet.clear()
         worksheet.update(range_name='A1', values=[[today_str]])
+        # A2 is what a new form subscriber is emailed. Company columns only,
+        # so the bound Apps Script cannot forward founder names or profile URLs.
         worksheet.update(range_name='A2', values=[[html_content]])
-        print(f"    [+] Successfully cached latest report HTML in Google Sheet! ({today_str})")
+        print(f"    [+] Cached company-level digest in LatestReport!A2 ({today_str})")
     except Exception as e:
         print(f"    [-] Failed to cache report in Sheet: {e}")
+
+
+def dispatch_brevo(message: dict):
+    """One Brevo transaction per recipient. No BCC, so addresses stay private
+    and each message stays a normal single-recipient mail."""
+    url = "https://api.brevo.com/v3/smtp/email"
+    headers = {
+        "accept": "application/json",
+        "api-key": BREVO_API_KEY,
+        "content-type": "application/json",
+    }
+    payload = {
+        "sender": {"name": "Sourcing Report", "email": SENDER_EMAIL},
+        "to": [{"email": message["email"], "name": message["name"]}],
+        "subject": message["subject"],
+        "htmlContent": message["html"],
+    }
+    try:
+        response = requests.post(url, json=payload, headers=headers, timeout=30)
+        if response.status_code in (200, 201):
+            print(f"    [+] Brevo dispatched {message['variant']} report to {message['name']} ({message['email']})")
+        else:
+            print(f"    [-] Brevo API error for {message['email']}: {response.text}")
+    except Exception as e:
+        print(f"    [-] Failed to send to {message['email']} via Brevo: {e}")
+
+
+def cache_only():
+    """Rewrite LatestReport from the stored list. Does not scrape and does not email."""
+    print("[*] cache-only: rebuilding the company list from stored data. No email will be sent.")
+    sheet_date, sheet_html = "", ""
+    try:
+        sheet_date, sheet_html = read_latest_report_cells()
+    except Exception as exc:
+        print(f"[!] Could not read LatestReport ({exc}).")
+
+    json_records = load_json_report()
+    records = records_for_cache(json_records, sheet_html)
+    if not records:
+        print("[-] cache-only: no stored report to rebuild. LatestReport was left unchanged. No email was sent.")
+        return
+
+    table = build_company_table(records)
+    lowered = table.lower()
+    if "linkedin.com/in/" in lowered or ">confidence<" in lowered:
+        print("[-] cache-only: rebuilt table still looks like a founder report. Not written. No email was sent.")
+        return
+
+    source = "LatestReport" if company_rows_from_html(sheet_html) else REPORT_PATH
+    print(f"[*] cache-only: {len(records)} startup(s) from {source}.")
+    cache_latest_report_in_sheet(table, report_date=sheet_date)
+    print("[+] cache-only finished. No email was sent.")
 
 
 def send_report(final_data: list):
     if not final_data:
         print("[*] Sourcing engine returned zero NEW early-stage entities for this window.")
+        print("    Leaving LatestReport as the previous company digest, if one is cached.")
         return
 
-    subscribers = fetch_form_subscribers()
+    sheet_subscribers = fetch_form_subscribers()
+    from_sheet = bool(sheet_subscribers)
 
-    if not subscribers:
+    if not sheet_subscribers:
         if RECEIVER_EMAIL:
             print("[!] No subscribers found in Sheet. Falling back to default RECEIVER_EMAIL.")
-            subscribers = [{"email": RECEIVER_EMAIL, "name": "Subscriber"}]
+            sheet_subscribers = [{"email": RECEIVER_EMAIL, "name": "Owais"}]
         else:
             print("[-] CRITICAL EMAIL FAILURE: No recipient subscribers found.")
             return
 
-    table_html = "<table border='1' cellpadding='10' style='border-collapse: collapse;'>"
-    table_html += "<tr><th>Source Context</th><th>Startup</th><th>Founders</th><th>LinkedIn Profiles</th><th>X Handles</th><th>Confidence</th></tr>"
+    messages, company_table = render_emails(
+        final_data,
+        sheet_subscribers,
+        add_missing_owners=from_sheet,
+    )
+    # New form subscribers are mailed whatever is in LatestReport!A2. That cell
+    # is the company table only — never the founder report.
+    cache_latest_report_in_sheet(company_table)
 
-    for entry in final_data:
-        names_list = entry.get("founder_names", [])
-        founder_names_str = ", ".join(names_list) if names_list else "N/A"
-        linkedin_html = format_links(entry.get("linkedin", []), "LinkedIn")
-        x_html = format_links(entry.get("x_handle", []), "X Profile")
-        confidence_list = entry.get("confidence", [])
-        confidence_str = ", ".join(confidence_list) if confidence_list else "N/A"
-
-        table_html += f"<tr><td>{entry['fund']}</td><td>{entry['startup']}</td><td>{founder_names_str}</td>"
-        table_html += f"<td>{linkedin_html}</td><td>{x_html}</td><td>{confidence_str}</td></tr>"
-    table_html += "</table>"
-
-    cache_latest_report_in_sheet(table_html)
-
-    url = "https://api.brevo.com/v3/smtp/email"
-    headers = {
-        "accept": "application/json",
-        "api-key": BREVO_API_KEY,
-        "content-type": "application/json"
-    }
-
-    for sub in subscribers:
-        recipient_email = sub["email"]
-        recipient_name = sub["name"]
-
-        full_html = f"<h2>Hi {recipient_name},</h2>"
-        full_html += "<p>Here is your Weekly Sourcing Report (Verified Early Stage Founders):</p>"
-        full_html += table_html
-
-        payload = {
-            "sender": {"name": "Sourcing Report", "email": SENDER_EMAIL},
-            "to": [{"email": recipient_email, "name": recipient_name}],
-            "subject": "High-Signal Sourcing Pipeline: Early Stage Founders",
-            "htmlContent": full_html
-        }
-
-        try:
-            response = requests.post(url, json=payload, headers=headers)
-            if response.status_code in (200, 201):
-                print(f"    [+] Brevo dispatched report to {recipient_name} ({recipient_email})")
-            else:
-                print(f"    [-] Brevo API error for {recipient_email}: {response.text}")
-        except Exception as e:
-            print(f"    [-] Failed to send to {recipient_email} via Brevo: {e}")
+    full_count = sum(1 for message in messages if message["variant"] == "full")
+    company_count = sum(1 for message in messages if message["variant"] == "company")
+    print(f"[*] Sending {full_count} full report(s) and {company_count} company digest(s).")
+    for message in messages:
+        dispatch_brevo(message)
 
 def main():
+    if "--cache-only" in sys.argv:
+        cache_only()
+        return
+
     print(f"[*] Initializing Grounded Sourcing Pipeline. "
           f"Cascade order: {[f'{p}/{m}' for p, m in MODEL_CASCADE]}")
 
@@ -918,6 +1319,7 @@ def main():
                 continue
 
             newly_seen_this_run.add(key)
+            website = resolve_startup_website(startup, fund, raw_news)
 
             yc_founders = []
             if fund == "Y Combinator":
@@ -935,6 +1337,7 @@ def main():
                 startup_record = {
                     "fund": fund,
                     "startup": startup,
+                    "website": website,
                     "founder_names": [],
                     "linkedin": [],
                     "x_handle": [],
@@ -962,6 +1365,7 @@ def main():
                 compiled_intelligence.append({
                     "fund": fund,
                     "startup": startup,
+                    "website": website,
                     "founder_names": ["N/A"],
                     "linkedin": [],
                     "x_handle": [],
@@ -974,6 +1378,7 @@ def main():
             startup_record = {
                 "fund": fund,
                 "startup": startup,
+                "website": website,
                 "founder_names": [],
                 "linkedin": [],
                 "x_handle": [],

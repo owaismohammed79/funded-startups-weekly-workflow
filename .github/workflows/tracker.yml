@@ -4,6 +4,14 @@ on:
   schedule:
     - cron: "30 4 * * 1"
   workflow_dispatch:
+    inputs:
+      mode:
+        description: "full scrapes and emails. cache-only rewrites LatestReport from the stored list and sends no email."
+        type: choice
+        default: full
+        options:
+          - full
+          - cache-only
 
 jobs:
   execute-pipeline:
@@ -43,7 +51,12 @@ jobs:
           DEV_TO_API_KEY: ${{ secrets.DEV_TO_API_KEY }}
           DEV_TO_ORG_ID: ${{ secrets.DEV_TO_ORG_ID }}
           YC_OSS_URL: ${{ secrets. YCC_OSS_URL }}
-        run: python script.py
+        run: |
+          if [ "${{ github.event.inputs.mode }}" = "cache-only" ]; then
+            python script.py --cache-only
+          else
+            python script.py
+          fi
 
       - name: Delete Service Account Key
         if: always()
@@ -55,6 +68,7 @@ jobs:
         with:
           name: sourcing-intelligence-data
           path: sourcing_report.json
+          if-no-files-found: ignore
 
       - name: Commit Cross-Run Ledger
         if: always()
