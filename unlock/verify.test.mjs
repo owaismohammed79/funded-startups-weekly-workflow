@@ -1,19 +1,15 @@
 /**
- * Live checks against public posts. No X API key.
- * A quote by someone else: https://x.com/pranvtwt/status/2128897218849693792
- * quotes https://x.com/i/status/2128544134579564565
- * Posts by @dumbdevowais are rejected before that check.
+ * The pasted link must be the same post as targetPostUrl.
+ * Share-link extras (query, hash, /photo/1, mobile hosts) are ignored.
  */
 import assert from "node:assert/strict";
 import test from "node:test";
-import { parseStatusUrl, presentConfig, publicPageConfig, verifyQuote } from "./verify.js";
+import { parseStatusUrl, presentConfig, publicPageConfig, verifyPostLink } from "./verify.js";
 
-const QUOTE = "https://x.com/pranvtwt/status/2128897218849693792";
-const QUOTED = "https://x.com/i/status/2128544134579564565";
-const OWAIS = "https://x.com/dumbdevowais/status/2129527323250893140";
+const TARGET = "https://x.com/dumbdevowais/status/2131018970795049348";
 
 test("normalizes share links down to handle and status id", () => {
-  assert.equal(parseStatusUrl(QUOTE).id, "2128897218849693792");
+  assert.equal(parseStatusUrl(TARGET).id, "2131018970795049348");
   assert.equal(parseStatusUrl("  https://twitter.com/jack/status/20/  ").handle, "jack");
   assert.equal(
     parseStatusUrl("https://x.com/jack/status/20?s=20&t=abc").url,
@@ -31,7 +27,7 @@ test("normalizes share links down to handle and status id", () => {
     parseStatusUrl("https://mobile.x.com/someone/status/99/video/1#reply").id,
     "99",
   );
-  const longQuery = `https://x.com/dumbdevowais/status/2131018970795049348?a=${"x".repeat(800)}&s=20`;
+  const longQuery = `${TARGET}?a=${"x".repeat(800)}&s=20`;
   assert.equal(parseStatusUrl(longQuery).id, "2131018970795049348");
   assert.equal(parseStatusUrl("https://example.com/jack/status/20"), null);
   assert.equal(parseStatusUrl("https://x.com/jack"), null);
@@ -41,60 +37,41 @@ test("normalizes share links down to handle and status id", () => {
 
 test("a query string on the configured post still counts as set", () => {
   const config = presentConfig({
-    targetPostUrl: "https://x.com/dumbdevowais/status/2131018970795049348?a=tracking&s=20",
+    targetPostUrl: `${TARGET}?a=tracking&s=20`,
     subscribeFormUrl: "https://example.com/form",
   });
   assert.equal(config.configured, true);
-  assert.equal(config.targetPostUrl, "https://x.com/dumbdevowais/status/2131018970795049348");
+  assert.equal(config.targetPostUrl, TARGET);
   assert.deepEqual(publicPageConfig(config), { configured: true });
 });
 
-test("a real quote post verifies, including share-link query strings", async () => {
-  const result = await verifyQuote({
-    postUrl: `${QUOTE}?s=20&t=abc`,
-    targetPostUrl: "https://mobile.twitter.com/i/status/2128544134579564565?s=20",
+test("a share link of the original post matches", () => {
+  const result = verifyPostLink({
+    postUrl: `https://mobile.twitter.com/dumbdevowais/status/2131018970795049348?s=20&t=abc`,
+    targetPostUrl: `${TARGET}/photo/1#reply`,
   });
   assert.deepEqual(result, { ok: true });
 });
 
-test("an unrelated public post does not verify", async () => {
-  const result = await verifyQuote({
-    postUrl: "https://x.com/jack/status/20",
-    targetPostUrl: QUOTED,
+test("a different post does not match", () => {
+  const result = verifyPostLink({
+    postUrl: "https://x.com/jack/status/20?s=20",
+    targetPostUrl: TARGET,
   });
-  assert.deepEqual(result, { ok: false, reason: "not_a_quote" });
+  assert.deepEqual(result, { ok: false, reason: "mismatch" });
 });
 
-test("pasting the original post does not verify", async () => {
-  const result = await verifyQuote({
-    postUrl: `${QUOTED}?s=20`,
-    targetPostUrl: QUOTED,
+test("another post by the same account does not match", () => {
+  const result = verifyPostLink({
+    postUrl: "https://x.com/dumbdevowais/status/2129527323250893140?s=20",
+    targetPostUrl: TARGET,
   });
-  assert.deepEqual(result, { ok: false, reason: "same_post" });
+  assert.deepEqual(result, { ok: false, reason: "mismatch" });
 });
 
-test("any post by dumbdevowais is rejected", async () => {
-  const result = await verifyQuote({
-    postUrl: "https://twitter.com/dumbdevowais/status/2129527323250893140?s=20&t=abc",
-    targetPostUrl: QUOTED,
-  });
-  assert.deepEqual(result, { ok: false, reason: "same_post" });
-  assert.equal(result.ok, false);
-  assert.notEqual(parseStatusUrl(OWAIS).id, parseStatusUrl(QUOTED).id);
-});
-
-test("a missing post does not verify", async () => {
-  const result = await verifyQuote({
-    postUrl: "https://x.com/jack/status/999999999999999999",
-    targetPostUrl: QUOTED,
-  });
-  assert.equal(result.ok, false);
-  assert.ok(result.reason === "not_found" || result.reason === "lookup_failed");
-});
-
-test("placeholder target is unconfigured", async () => {
-  const result = await verifyQuote({
-    postUrl: QUOTE,
+test("placeholder target is unconfigured", () => {
+  const result = verifyPostLink({
+    postUrl: TARGET,
     targetPostUrl: "https://x.com/dumbdevowais/status/REPLACE_WITH_POST_ID",
   });
   assert.deepEqual(result, { ok: false, reason: "unconfigured" });

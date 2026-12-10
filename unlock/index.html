@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Weekly list of freshly funded startups</title>
-  <meta name="description" content="Quote the post, paste your quote link, and subscribe to the weekly list of freshly funded startups.">
+  <meta name="description" content="Paste the link of the post you came from to get the weekly list of freshly funded startups.">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
@@ -18,14 +18,13 @@
 
     <section id="gate" class="card" hidden>
       <ol class="steps">
-        <li>Quote my post on X</li>
-        <li>Copy your quote’s link</li>
+        <li>Copy the link of the post you came from</li>
         <li>Paste it here</li>
       </ol>
       <form id="check-form">
-        <label for="post-url">Your quote’s link</label>
-        <input id="post-url" name="post-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://x.com/you/status/…" required>
-        <button id="check-button" type="submit">Check my post</button>
+        <label for="post-url">Post link</label>
+        <input id="post-url" name="post-url" type="url" inputmode="url" autocomplete="off" spellcheck="false" placeholder="https://x.com/name/status/…" required>
+        <button id="check-button" type="submit">Check the link</button>
       </form>
       <p id="status" class="status" role="status"></p>
     </section>
@@ -34,7 +33,7 @@
       <h2>You’re in</h2>
       <div class="actions">
         <a id="subscribe" class="button" target="_blank" rel="noopener">Open the subscribe form</a>
-        <a id="follow" class="button secondary">Follow @dumbdevowais</a>
+        <a id="follow" class="button secondary" rel="noopener">Go to @dumbdevowais</a>
       </div>
     </section>
 

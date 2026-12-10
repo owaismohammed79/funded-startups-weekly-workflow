@@ -2,5 +2,5 @@
   "note": "Set targetPostUrl to the X post people must quote or link. The status id is the number at the end of the post URL. subscribeFormUrl is revealed only after that check succeeds.",
   "targetPostUrl": "https://x.com/dumbdevowais/status/2131018970795049348",
   "subscribeFormUrl": "https://docs.google.com/forms/d/1KVjGPEpUQJllo36nhF7Vh8V9NnKh7P-koaO9H-u5QlM/viewform",
-  "followUrl": "https://x.com/intent/follow?screen_name=dumbdevowais"
+  "followUrl": "https://x.com/dumbdevowais"
 }

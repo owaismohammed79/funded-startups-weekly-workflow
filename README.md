@@ -144,9 +144,7 @@ Do not paste the old wide table back into `A2`. The welcome script ignores a cel
 
 ## Repost-to-unlock page
 
-`unlock/` is a small static page for an X post. A visitor quotes that post (or publishes a post that includes its link), pastes their post URL, and the page checks it. If the check passes, it shows the Google Form and a Follow button for [@dumbdevowais](https://x.com/intent/follow?screen_name=dumbdevowais).
-
-Plain reposts are not accepted. X's public oEmbed response does not include them. The copy on the page says so.
+`unlock/` asks a visitor to copy the link of the post they came from and paste it. The page checks that it is the same post as `targetPostUrl`, then shows the Google Form and opens [the X profile](https://x.com/dumbdevowais). Following happens on that profile, if they want to. The page does not show the post URL.
 
 ### Config
 
@@ -154,19 +152,18 @@ Edit `unlock/config.json`:
 
 | Field | Purpose |
 |---|---|
-| `targetPostUrl` | The X post people must quote or link. `https://x.com/dumbdevowais/status/REPLACE_WITH_POST_ID` until you replace the status id. |
+| `targetPostUrl` | The post whose link visitors paste. `https://x.com/dumbdevowais/status/REPLACE_WITH_POST_ID` until you replace the status id. |
 | `subscribeFormUrl` | Shown after a successful check. Already set to the Google Form. |
-| `followUrl` | The follow button. Already set. |
+| `followUrl` | Profile opened after a match. Already set to `https://x.com/dumbdevowais`. |
 
-`targetPostUrl` is the post people must quote. A share link is fine: `x.com`, `twitter.com`, or `mobile.twitter.com`, with `?s=20` or a trailing `/photo/1`. The page stores that URL and does not show it. No API key and no secret. The form link is not a secret; the page only shows it after the check passes.
+`targetPostUrl` is the post visitors must paste. A share link is fine: `x.com`, `twitter.com`, or `mobile.twitter.com`, with `?s=20` or a trailing `/photo/1`. The page stores that URL and does not show it. No API key. The form appears as soon as the pasted link matches, and the profile opens in a new tab. They choose whether to follow there.
 
 ### How the check works
 
 The page calls `/api/verify` on the same host. That function:
 
-1. Normalizes the pasted link and `targetPostUrl`: `x.com`, `twitter.com`, or `mobile.*`, then drops the query string, hash, and any trailing path such as `/photo/1`. Rejects the original post and any post by @dumbdevowais. The page does not show that post.
-2. Fetches `https://publish.x.com/oembed?url=…` (no API key). A missing or private post, including most plain reposts, comes back as not found.
-3. Treats the post as a match if the embed HTML contains the target status id, or if a `t.co` link in that HTML redirects to it. Quote posts show up as `t.co` links, not as the quoted id, so the redirect follow is required. The browser can't do that itself: oEmbed allows cross-origin reads, but following `t.co` lands on x.com, which does not.
+1. Normalizes the pasted link and `targetPostUrl`: `x.com`, `twitter.com`, or `mobile.*`, then drops the query string, hash, and any trailing path such as `/photo/1`.
+2. Accepts the paste only when the status id matches `targetPostUrl`. A different post is rejected. Nothing is fetched from X. After a match, the form is shown and the profile opens in a new tab.
 
 ### Run it locally
 

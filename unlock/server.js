@@ -7,7 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { presentConfig, publicPageConfig, verifyQuote } from "./verify.js";
+import { presentConfig, publicPageConfig, verifyPostLink } from "./verify.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 8787);
@@ -54,7 +54,7 @@ const server = http.createServer(async (req, res) => {
       body = {};
     }
     const config = readConfig();
-    const result = await verifyQuote({
+    const result = verifyPostLink({
       postUrl: body.postUrl,
       targetPostUrl: config.targetPostUrl,
     });
