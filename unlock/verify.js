@@ -5,32 +5,62 @@
  * Plain reposts are not visible on oEmbed and will not pass.
  */
 
-const STATUS_RE =
-  /^https?:\/\/(?:www\.)?(?:x|twitter)\.com\/([A-Za-z0-9_]{1,15})\/status\/(\d+)\/?(?:[?#].*)?$/i;
-
-const REDIRECT_HOSTS = new Set(["t.co", "x.com", "twitter.com", "mobile.twitter.com"]);
+const REDIRECT_HOSTS = new Set([
+  "t.co",
+  "x.com",
+  "twitter.com",
+  "mobile.twitter.com",
+  "mobile.x.com",
+]);
 
 const USER_AGENT = "repost-to-unlock/1.0";
+const OWNER_HANDLE = "dumbdevowais";
 
+/**
+ * Share links arrive as x.com, twitter.com, or mobile.* with ?s=20&t=…,
+ * a hash, or a trailing /photo/1. Keep handle + status id only.
+ */
 export function parseStatusUrl(raw) {
   if (typeof raw !== "string") return null;
-  const trimmed = raw.trim();
-  if (!trimmed || trimmed.length > 500) return null;
-  const match = trimmed.match(STATUS_RE);
+  let trimmed = raw.trim();
+  if (!trimmed || trimmed.length > 4000) return null;
+  if (!/^https?:\/\//i.test(trimmed)) trimmed = `https://${trimmed}`;
+
+  let url;
+  try {
+    url = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  const host = url.hostname.toLowerCase().replace(/^www\./, "");
+  if (!/^(?:mobile\.)?(?:x|twitter)\.com$/.test(host)) return null;
+
+  const match = url.pathname.match(/^\/([A-Za-z0-9_]{1,15})\/status\/(\d+)(?:\/.*)?$/);
   if (!match) return null;
+
   const handle = match[1];
   const id = match[2];
   return { handle, id, url: `https://x.com/${handle}/status/${id}` };
 }
 
+export function isOwnerPost(post) {
+  return Boolean(post) && post.handle.toLowerCase() === OWNER_HANDLE;
+}
+
 export function presentConfig(fileConfig, env = {}) {
-  const targetPostUrl = String(env.TARGET_POST_URL || fileConfig.targetPostUrl || "").trim();
+  const parsed = parseStatusUrl(String(env.TARGET_POST_URL || fileConfig.targetPostUrl || ""));
   return {
-    targetPostUrl,
+    targetPostUrl: parsed ? parsed.url : "",
     subscribeFormUrl: fileConfig.subscribeFormUrl || "",
     followUrl: fileConfig.followUrl || "https://x.com/intent/follow?screen_name=dumbdevowais",
-    configured: Boolean(parseStatusUrl(targetPostUrl)),
+    configured: Boolean(parsed),
   };
+}
+
+/** What the page is allowed to see. The post URL stays on the server. */
+export function publicPageConfig(config) {
+  return { configured: Boolean(config && config.configured) };
 }
 
 function collectStatusIds(html) {
@@ -105,7 +135,7 @@ export async function verifyQuote({ postUrl, targetPostUrl, fetchImpl = globalTh
 
   const post = parseStatusUrl(postUrl || "");
   if (!post) return { ok: false, reason: "bad_url" };
-  if (post.id === target.id) return { ok: false, reason: "same_post" };
+  if (post.id === target.id || isOwnerPost(post)) return { ok: false, reason: "same_post" };
 
   const endpoint =
     "https://publish.x.com/oembed?" +

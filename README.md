@@ -158,13 +158,13 @@ Edit `unlock/config.json`:
 | `subscribeFormUrl` | Shown after a successful check. Already set to the Google Form. |
 | `followUrl` | The follow button. Already set. |
 
-`targetPostUrl` has to be an `x.com` or `twitter.com` `/<handle>/status/<id>` URL. No API key and no secret. The form link is not a secret; the page only hides it until the check passes.
+`targetPostUrl` is the post people must quote. A share link is fine: `x.com`, `twitter.com`, or `mobile.twitter.com`, with `?s=20` or a trailing `/photo/1`. The page stores that URL and does not show it. No API key and no secret. The form link is not a secret; the page only shows it after the check passes.
 
 ### How the check works
 
 The page calls `/api/verify` on the same host. That function:
 
-1. Rejects anything that is not an `x.com` or `twitter.com` status URL, and rejects a paste of the original post itself.
+1. Normalizes the pasted link and `targetPostUrl`: `x.com`, `twitter.com`, or `mobile.*`, then drops the query string, hash, and any trailing path such as `/photo/1`. Rejects the original post and any post by @dumbdevowais. The page does not show that post.
 2. Fetches `https://publish.x.com/oembed?url=…` (no API key). A missing or private post, including most plain reposts, comes back as not found.
 3. Treats the post as a match if the embed HTML contains the target status id, or if a `t.co` link in that HTML redirects to it. Quote posts show up as `t.co` links, not as the quoted id, so the redirect follow is required. The browser can't do that itself: oEmbed allows cross-origin reads, but following `t.co` lands on x.com, which does not.
 
@@ -193,7 +193,7 @@ Dashboard:
 1. [Cloudflare Pages](https://dash.cloudflare.com/) → Workers & Pages → Create → Pages → Connect to Git → this repository.
 2. Set the project **root directory** to `unlock`. That folder holds both the static page and `functions/`. Pages only picks up Functions from the project root, so the root has to be `unlock`, not the git root.
 3. Build command: empty. Build output directory: `.` (or `/`).
-4. Deploy. Put the real post in `unlock/config.json` `targetPostUrl` and redeploy when it exists.
+4. The live project rebuilds when `main` changes. Put the real post in `unlock/config.json` `targetPostUrl` (a share link with `?s=20` is fine) and merge.
 5. Optional: Settings → Variables → `TARGET_POST_URL` if you would rather not commit the status id. It overrides `config.json`.
 
 CLI, from a machine logged into Wrangler:
