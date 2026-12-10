@@ -1,4 +1,4 @@
-import { presentConfig, verifyQuote } from "../../verify.js";
+import { presentConfig, verifyPostLink } from "../../verify.js";
 
 async function fileConfig(context) {
   const asset = await context.env.ASSETS.fetch(new URL("/config.json", context.request.url));
@@ -14,7 +14,7 @@ export async function onRequestPost(context) {
     body = {};
   }
   const config = presentConfig(await fileConfig(context), context.env);
-  const result = await verifyQuote({
+  const result = verifyPostLink({
     postUrl: body.postUrl,
     targetPostUrl: config.targetPostUrl,
   });

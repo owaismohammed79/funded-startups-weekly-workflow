@@ -1,4 +1,4 @@
-import { presentConfig } from "../../verify.js";
+import { presentConfig, publicPageConfig } from "../../verify.js";
 
 async function fileConfig(context) {
   const asset = await context.env.ASSETS.fetch(new URL("/config.json", context.request.url));
@@ -8,5 +8,5 @@ async function fileConfig(context) {
 
 export async function onRequestGet(context) {
   const config = presentConfig(await fileConfig(context), context.env);
-  return Response.json(config, { headers: { "Cache-Control": "no-store" } });
+  return Response.json(publicPageConfig(config), { headers: { "Cache-Control": "no-store" } });
 }

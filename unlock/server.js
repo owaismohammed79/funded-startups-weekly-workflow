@@ -7,7 +7,7 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { presentConfig, verifyQuote } from "./verify.js";
+import { presentConfig, publicPageConfig, verifyPostLink } from "./verify.js";
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const port = Number(process.env.PORT || 8787);
@@ -39,7 +39,7 @@ const server = http.createServer(async (req, res) => {
   const url = new URL(req.url || "/", `http://${req.headers.host || "localhost"}`);
 
   if (req.method === "GET" && url.pathname === "/api/config") {
-    sendJson(res, 200, readConfig());
+    sendJson(res, 200, publicPageConfig(readConfig()));
     return;
   }
 
@@ -54,7 +54,7 @@ const server = http.createServer(async (req, res) => {
       body = {};
     }
     const config = readConfig();
-    const result = await verifyQuote({
+    const result = verifyPostLink({
       postUrl: body.postUrl,
       targetPostUrl: config.targetPostUrl,
     });
@@ -74,7 +74,6 @@ const server = http.createServer(async (req, res) => {
   let pathname = decodeURIComponent(url.pathname);
   if (pathname.endsWith("/")) pathname += "index.html";
   const hidden = pathname === "/server.js"
-    || pathname === "/verify.js"
     || pathname === "/verify.test.mjs"
     || pathname === "/package.json"
     || pathname === "/wrangler.toml"

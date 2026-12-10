@@ -1,16 +1,15 @@
+import { parseStatusUrl } from "./verify.js";
+
 const REASONS = {
-  bad_url: "Use a full post link on x.com or twitter.com, like https://x.com/name/status/123…",
-  not_found: "X didn’t return that post. It may be private, deleted, or a plain repost. Quote the post above, or publish one that includes its link, then paste that new link.",
-  not_a_quote: "That post doesn’t quote the post above or include its link.",
-  same_post: "That’s the original post. Paste the link to your quote, or to your own post that includes it.",
-  unconfigured: "The post to quote isn’t set on this page yet.",
+  bad_url: "Paste the post link. It looks like https://x.com/name/status/123",
+  mismatch: "That doesn’t match the post you came from. Copy that post’s link and paste it here.",
+  unconfigured: "This page isn’t ready yet.",
   lookup_failed: "The check didn’t go through. Wait a moment and try again.",
 };
 
 const setupEl = document.querySelector("#setup");
 const gateEl = document.querySelector("#gate");
 const unlockedEl = document.querySelector("#unlocked");
-const targetLink = document.querySelector("#target-link");
 const form = document.querySelector("#check-form");
 const input = document.querySelector("#post-url");
 const button = document.querySelector("#check-button");
@@ -23,31 +22,33 @@ function setStatus(message, isError) {
   statusEl.classList.toggle("error", Boolean(isError));
 }
 
-async function loadConfig() {
-  const response = await fetch("/api/config", { cache: "no-store" });
-  if (!response.ok) throw new Error("config");
-  return response.json();
-}
-
 function showUnlocked(result) {
   subscribe.href = result.subscribeFormUrl;
-  follow.href = result.followUrl;
+  const profileUrl = result.followUrl || "https://x.com/dumbdevowais";
+  follow.href = profileUrl;
   gateEl.hidden = true;
   unlockedEl.hidden = false;
+  window.open(profileUrl, "_blank", "noopener");
 }
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
-  setStatus("Checking that post…", false);
+  const parsed = parseStatusUrl(input.value);
+  if (!parsed) {
+    setStatus(REASONS.bad_url, true);
+    return;
+  }
+
+  setStatus("Checking that link…", false);
   button.disabled = true;
   try {
     const response = await fetch("/api/verify", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ postUrl: input.value }),
+      body: JSON.stringify({ postUrl: parsed.url }),
     });
     const result = await response.json();
-    if (result.ok && result.subscribeFormUrl && result.followUrl) {
+    if (result.ok && result.subscribeFormUrl) {
       setStatus("", false);
       showUnlocked(result);
       return;
@@ -60,19 +61,19 @@ form.addEventListener("submit", async (event) => {
   }
 });
 
-loadConfig()
+fetch("/api/config", { cache: "no-store" })
+  .then((response) => {
+    if (!response.ok) throw new Error("config");
+    return response.json();
+  })
   .then((config) => {
     if (!config.configured) {
       setupEl.hidden = false;
       return;
     }
-    targetLink.href = config.targetPostUrl;
-    targetLink.textContent = config.targetPostUrl;
     gateEl.hidden = false;
     input.focus();
   })
   .catch(() => {
     setupEl.hidden = false;
-    setupEl.querySelector("p").textContent =
-      "The check service isn’t running. Deploy this folder on Cloudflare Pages so /api/verify is available. GitHub Pages alone can’t do that check.";
   });
