@@ -16,8 +16,9 @@
  *    Project Settings → Script properties
  *      BREVO_API_KEY  = the same key as the GitHub secret
  *      SENDER_EMAIL   = the same sender as the Monday mail (noreply@dev-owais.me)
- *    Without those, the one welcome mail is sent with GmailApp from the
- *    Google account that owns the sheet. One recipient per submit, never BCC.
+ *    Without those, the one welcome mail is sent with MailApp (send-only
+ *    scope, not GmailApp) from the Google account that owns the sheet.
+ *    One recipient per submit, never BCC.
  *
  * Owais is skipped here. He already gets the full founder report on Monday.
  */
@@ -61,7 +62,7 @@ function sendCompanyDigestOnSubmit(e) {
   if (brevoKey && sender) {
     sendViaBrevo_(brevoKey, sender, person, subject, html);
   } else {
-    GmailApp.sendEmail(person.email, subject, "You're subscribed to the weekly sourcing report.", {
+    MailApp.sendEmail(person.email, subject, "You're subscribed to the weekly sourcing report.", {
       htmlBody: html,
       name: "Sourcing Report"
     });
