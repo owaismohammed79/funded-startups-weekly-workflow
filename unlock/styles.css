@@ -1,0 +1,157 @@
+:root {
+  --bg: #f3efe6;
+  --ink: #1c1915;
+  --muted: #5c564c;
+  --line: #e3dccf;
+  --card: #fffdf8;
+  --accent: #0f6e56;
+  --accent-ink: #f4fff9;
+  --danger: #8c2f2f;
+  color-scheme: light;
+}
+
+* { box-sizing: border-box; }
+
+html, body { margin: 0; }
+
+body {
+  min-height: 100%;
+  background:
+    radial-gradient(1200px 400px at 10% -10%, #efe6d2 0%, transparent 55%),
+    var(--bg);
+  color: var(--ink);
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  line-height: 1.45;
+}
+
+main {
+  width: min(40rem, calc(100% - 2rem));
+  margin: 0 auto;
+  padding: 2.25rem 0 3.5rem;
+}
+
+.kicker {
+  margin: 0 0 0.6rem;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 0.78rem;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+h1 {
+  margin: 0 0 0.8rem;
+  font-size: clamp(2rem, 8vw, 3.1rem);
+  font-weight: 600;
+  letter-spacing: -0.03em;
+  line-height: 1.05;
+}
+
+h2 {
+  margin: 0 0 0.4rem;
+  font-size: 1.45rem;
+  font-weight: 600;
+}
+
+.lede, .fine, p { color: var(--ink); }
+
+.lede { margin: 0 0 0.75rem; font-size: 1.12rem; }
+
+.fine, .card p, .status {
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  color: var(--muted);
+  font-size: 0.95rem;
+}
+
+.fine { margin: 0 0 1.4rem; }
+
+.card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 18px;
+  padding: 1.1rem 1.1rem 1.2rem;
+  margin: 0 0 0.9rem;
+  box-shadow: 0 1px 0 rgba(28, 25, 21, 0.04);
+}
+
+.label {
+  margin: 0 0 0.45rem;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 0.82rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.target {
+  display: block;
+  margin: 0 0 1rem;
+  color: var(--ink);
+  font-size: 1.02rem;
+  word-break: break-all;
+}
+
+label {
+  display: block;
+  margin-bottom: 0.4rem;
+  font-family: "Avenir Next", "Segoe UI", sans-serif;
+  font-size: 0.95rem;
+}
+
+input {
+  width: 100%;
+  margin: 0 0 0.75rem;
+  padding: 0.85rem 0.9rem;
+  border: 1px solid #d9d0c2;
+  border-radius: 12px;
+  background: #fff;
+  color: var(--ink);
+  font: 1rem/1.3 "Avenir Next", "Segoe UI", sans-serif;
+}
+
+input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.button, button {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 3rem;
+  padding: 0.75rem 1rem;
+  border: 0;
+  border-radius: 999px;
+  background: var(--accent);
+  color: var(--accent-ink);
+  font: 600 1rem/1 "Avenir Next", "Segoe UI", sans-serif;
+  text-decoration: none;
+  cursor: pointer;
+}
+
+button:disabled { opacity: 0.6; cursor: progress; }
+
+.button.secondary {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid #cfc6b6;
+}
+
+.actions { display: grid; gap: 0.6rem; margin-top: 1rem; }
+
+.status { min-height: 1.3em; margin: 0.8rem 0 0; }
+
+.status.error { color: var(--danger); }
+
+code {
+  font-family: ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+  font-size: 0.86em;
+}
+
+@media (min-width: 720px) {
+  main { padding-top: 4rem; }
+  .actions { grid-template-columns: 1.4fr 1fr; }
+  .button, button { width: auto; }
+  form button { width: 100%; }
+}

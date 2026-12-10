@@ -28,7 +28,7 @@ The pipeline runs as five stages, triggered weekly by a GitHub Actions cron job:
    - **YC ground-truth path** — for YC companies, the pipeline resolves the company slug against a daily-refreshed YC index and scrapes the "Active Founders" block directly from YC's own page. Zero LLM tokens, zero search credits, zero hallucination surface.
    - **Adaptive search + LLM path** — for everyone else, founder names are extracted from the already-fetched article text first (free), then via up to three widening search queries (VC abbreviations, stripped corporate suffixes, and finally an LLM-generated refined query) if that comes up empty.
 4. **Deterministic scoring** — every candidate LinkedIn/X URL is scored on three independent signals: fuzzy match between the founder's name and the profile URL slug (`difflib.SequenceMatcher`), whether the startup's name appears in that specific search result's own snippet, and whether the URL was independently returned by two differently-phrased queries. Candidates ≥65 points are auto-accepted; candidates between 35–65 are handed to the LLM as a fixed, enumerated menu where it can only pick an index or reject — it cannot emit a new URL.
-5. **State + delivery** — a cross-run ledger (`data/state/seen_startups.json`) is committed back to the repo so the same startup is never reported twice. Results sync to Google Sheets, get emailed via Brevo, and are auto-published as a markdown report to DEV.to.
+5. **State + delivery** — a cross-run ledger (`data/state/seen_startups.json`) is committed back to the repo so the same startup is never reported twice. Owais receives the full founder report by email (Brevo, one message per inbox). Everyone else who subscribed through the Google Form receives a company-only digest: fund or program, startup, and homepage when one was found. That same company table is cached in the sheet for people who subscribe mid-week. A separate markdown report is still auto-published to DEV.to with founder details.
 
 ## Tech stack
 
@@ -39,7 +39,8 @@ The pipeline runs as five stages, triggered weekly by a GitHub Actions cron job:
 | LLM inference | Groq (`openai/gpt-oss-120b`, `openai/gpt-oss-20b`, `qwen/qwen3.6-27b`), with automatic rate-limit and daily-quota cascading |
 | Ground-truth scraping | Direct HTTP fetch of YC's server-rendered pages + the `yc-oss` community API mirror |
 | State persistence | Git-committed JSON ledger |
-| Delivery | Google Sheets (`gspread`), Brevo transactional email, DEV.to API |
+| Delivery | Google Sheets (`gspread`), Brevo transactional email (full report to owner, company digest to subscribers), DEV.to API |
+| Quote gate | `unlock/` on Cloudflare Pages. Public oEmbed plus `t.co` redirect checks, no X API key |
 | Language | Python 3.12 |
 
 ## Setup
@@ -64,7 +65,8 @@ Go to **Settings → Secrets and variables → Actions** and add:
 | `SPREADSHEET_ID` | ✅ | Google Sheet used for subscriber list + report cache |
 | `BREVO_API_KEY` | ✅ | Powers report email delivery |
 | `GCP_SA_KEY` | ✅ | Google service-account JSON key (for Sheets access) |
-| `RECEIVER_EMAIL` | Optional | Fallback recipient if the Sheet has no subscribers |
+| `RECEIVER_EMAIL` | Optional | Fallback recipient if the Sheet has no subscribers. Also treated as an owner inbox (full report). |
+| `OWNER_EMAIL` | Optional | Extra owner inboxes, comma-separated. `mohammedowais.dev@gmail.com` is always an owner. |
 | `DEV_TO_API_KEY` | Optional | Enables auto-publishing the weekly report to DEV.to |
 | `DEV_TO_ORG_ID` | Optional | Publish under an organization instead of your personal account |
 | `YC_OSS_URL` | Optional | Override for the YC directory mirror endpoint |
@@ -90,11 +92,90 @@ You'll also need a `credentials.json` Google service-account key in the project 
 ```
 .
 ├── .github/workflows/tracker.yml   # cron schedule + CI job
+├── apps-script/onFormSubmit.gs     # welcome mail for a new form subscriber
 ├── data/state/seen_startups.json   # cross-run dedupe ledger (git-committed)
 ├── script.py                       # the entire pipeline
+├── unlock/                         # repost-to-unlock page (Cloudflare Pages)
 ├── .env.sample                     # required environment variables
 └── sourcing_report.json            # latest run's output (generated)
 ```
+
+## Who gets which email
+
+The Google Form [Startup Founders Newsletter](https://docs.google.com/forms/d/1KVjGPEpUQJllo36nhF7Vh8V9NnKh7P-koaO9H-u5QlM/viewform) asks for a name. Responses land in the first worksheet of `SPREADSHEET_ID`, and the form's "Collect email addresses" setting is what fills the email column the script reads (any header containing "email").
+
+On Monday the pipeline emails each row once, through Brevo, as its own message (no BCC):
+
+- **Owner inboxes** get the full table: source, startup, website, founders, LinkedIn, X, confidence. That is `mohammedowais.dev@gmail.com`, plus `RECEIVER_EMAIL`, plus any addresses in `OWNER_EMAIL`.
+- **Everyone else** gets Source Context, Startup, and Website. No founder names, LinkedIn URLs, X handles, or confidence scores.
+
+A homepage is included when it is already known for cheap: the YC directory payload (same fetch the pipeline uses for slugs), or a URL in the article text whose domain contains the company name. If both miss, one basic search runs, and the link is still omitted unless the domain matches. A news article is not used as the website.
+
+After a run with new startups, the company table (only) is written to the `LatestReport` tab: date in `A1`, table in `A2`. A new subscriber is meant to receive that table immediately. The sender is a spreadsheet-bound Apps Script, not this repo. Paste `apps-script/onFormSubmit.gs` over the old trigger so a signup cannot be forwarded an older founder table that may still be sitting in `A2` until the next Monday run. See the comment at the top of that file for the trigger and the optional Brevo script properties. Prefer Brevo there if a post might bring many signups, so the welcome notes are not sent from a personal Gmail account.
+
+If a Monday run finds nothing new, `LatestReport` is left as-is, which keeps the previous company digest available for new subscribers.
+
+## Repost-to-unlock page
+
+`unlock/` is a small static page for an X post. A visitor quotes that post (or publishes a post that includes its link), pastes their post URL, and the page checks it. If the check passes, it shows the Google Form and a Follow button for [@dumbdevowais](https://x.com/intent/follow?screen_name=dumbdevowais).
+
+Plain reposts are not accepted. X's public oEmbed response does not include them. The copy on the page says so.
+
+### Config
+
+Edit `unlock/config.json`:
+
+| Field | Purpose |
+|---|---|
+| `targetPostUrl` | The X post people must quote or link. `https://x.com/dumbdevowais/status/REPLACE_WITH_POST_ID` until you replace the status id. |
+| `subscribeFormUrl` | Shown after a successful check. Already set to the Google Form. |
+| `followUrl` | The follow button. Already set. |
+
+`targetPostUrl` has to be an `x.com` or `twitter.com` `/<handle>/status/<id>` URL. No API key and no secret. The form link is not a secret; the page only hides it until the check passes.
+
+### How the check works
+
+The page calls `/api/verify` on the same host. That function:
+
+1. Rejects anything that is not an `x.com` or `twitter.com` status URL, and rejects a paste of the original post itself.
+2. Fetches `https://publish.x.com/oembed?url=…` (no API key). A missing or private post, including most plain reposts, comes back as not found.
+3. Treats the post as a match if the embed HTML contains the target status id, or if a `t.co` link in that HTML redirects to it. Quote posts show up as `t.co` links, not as the quoted id, so the redirect follow is required. The browser can't do that itself: oEmbed allows cross-origin reads, but following `t.co` lands on x.com, which does not.
+
+### Run it locally
+
+From the repo root:
+
+```bash
+node unlock/server.js
+# optional, to point the check at a real post without editing config.json:
+# TARGET_POST_URL='https://x.com/<handle>/status/<id>' node unlock/server.js
+```
+
+Open `http://127.0.0.1:8787`. Live checks against public posts:
+
+```bash
+node --test unlock/verify.test.mjs
+```
+
+### Deploy (Cloudflare Pages)
+
+GitHub Pages can host the HTML, but it cannot run `/api/verify`. Cloudflare Pages hosts both, on the free plan.
+
+Dashboard:
+
+1. [Cloudflare Pages](https://dash.cloudflare.com/) → Workers & Pages → Create → Pages → Connect to Git → this repository.
+2. Set the project **root directory** to `unlock`. That folder holds both the static page and `functions/`. Pages only picks up Functions from the project root, so the root has to be `unlock`, not the git root.
+3. Build command: empty. Build output directory: `.` (or `/`).
+4. Deploy. Put the real post in `unlock/config.json` `targetPostUrl` and redeploy when it exists.
+5. Optional: Settings → Variables → `TARGET_POST_URL` if you would rather not commit the status id. It overrides `config.json`.
+
+CLI, from a machine logged into Wrangler:
+
+```bash
+npx wrangler pages deploy unlock --project-name weekly-sourcing-unlock
+```
+
+The site will be `https://weekly-sourcing-unlock.pages.dev` (or a custom domain you attach). No X credentials to set.
 
 ## Notes
 
