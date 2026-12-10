@@ -39,21 +39,19 @@ function sendCompanyDigestOnSubmit(e) {
   if (OWNER_EMAILS[person.email]) return;
 
   var sheet = SpreadsheetApp.getActive().getSheetByName("LatestReport");
-  var reportDate = sheet ? String(sheet.getRange("A1").getDisplayValue() || "") : "";
   var cached = sheet ? String(sheet.getRange("A2").getDisplayValue() || "") : "";
   var table = founderTable_(cached) ? "" : cached;
 
   var subject = "Weekly Sourcing Report: Early-Stage Startups";
   var html = "<h2>Hi " + escapeHtml_(person.name) + ",</h2>";
+  var plain;
   if (table) {
-    html += "<p>You're subscribed. Here is the most recent company list"
-      + (reportDate ? " (" + escapeHtml_(reportDate) + ")" : "")
-      + ". The next one goes out after the Monday run. "
-      + "It names the fund or program and the startup, not founder profiles.</p>";
+    plain = "Thanks for subscribing. Here's last week's list of freshly funded startups. A new list goes out every Monday.";
+    html += "<p>" + plain + "</p>";
     html += table;
   } else {
-    html += "<p>You're subscribed. The next company list goes out after the Monday run. "
-      + "It names the fund or program and the startup, not founder profiles.</p>";
+    plain = "Thanks for subscribing. Your first list lands Monday.";
+    html += "<p>" + plain + "</p>";
   }
 
   var props = PropertiesService.getScriptProperties();
@@ -62,7 +60,7 @@ function sendCompanyDigestOnSubmit(e) {
   if (brevoKey && sender) {
     sendViaBrevo_(brevoKey, sender, person, subject, html);
   } else {
-    MailApp.sendEmail(person.email, subject, "You're subscribed to the weekly sourcing report.", {
+    MailApp.sendEmail(person.email, subject, plain, {
       htmlBody: html,
       name: "Sourcing Report"
     });

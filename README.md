@@ -73,7 +73,9 @@ Go to **Settings → Secrets and variables → Actions** and add:
 
 ### 4. Run it
 
-Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. After that it runs automatically every Monday at 04:30 UTC.
+Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. Leave **mode** on `full` for a normal scrape and email. It also runs every Monday at 04:30 UTC.
+
+To refresh the cached list for new subscribers without emailing anyone, use **mode** `cache-only`. The clicks are in [Refresh the cached list](#refresh-the-cached-list-no-email) below. That dropdown is read from `main`, so it shows up after this change is merged.
 
 ### Running locally
 
@@ -111,9 +113,34 @@ On Monday the pipeline emails each row once, through Brevo, as its own message (
 
 A homepage is included when it is already known for cheap: the YC directory payload (same fetch the pipeline uses for slugs), or a URL in the article text whose domain contains the company name. If both miss, one basic search runs, and the link is still omitted unless the domain matches. A news article is not used as the website.
 
-After a run with new startups, the company table (only) is written to the `LatestReport` tab: date in `A1`, table in `A2`. A new subscriber is meant to receive that table immediately. The sender is a spreadsheet-bound Apps Script, not this repo. Paste `apps-script/onFormSubmit.gs` over the old trigger so a signup cannot be forwarded an older founder table that may still be sitting in `A2` until the next Monday run. See the comment at the top of that file for the trigger and the optional Brevo script properties. Prefer Brevo there if a post might bring many signups, so the welcome notes are not sent from a personal Gmail account.
+After a run with new startups, the company table (only) is written to the `LatestReport` tab: date in `A1`, table in `A2`. A new subscriber gets that table in a short welcome. The sender is a spreadsheet-bound Apps Script, not this repo. Paste `apps-script/onFormSubmit.gs` over the old trigger. See the comment at the top of that file for the trigger and the optional Brevo script properties. Prefer Brevo there if a post might bring a lot of signups, so the welcome notes are not sent from a personal Gmail account.
 
 If a Monday run finds nothing new, `LatestReport` is left as-is, which keeps the previous company digest available for new subscribers.
+
+If `A2` still holds the old wide table, the welcome script skips it and sends the short note instead. `cache-only` rewrites `A2` from that stored table (fund and startup, plus a website when the cell already has one) and does not email the list.
+
+### Refresh the cached list (no email)
+
+After this workflow is on `main`:
+
+1. Open the repository on GitHub.
+2. Click **Actions**.
+3. Click **Weekly Founder Sourcing Pipeline** in the left sidebar.
+4. Click **Run workflow**.
+5. Choose branch **main**.
+6. Set **mode** to **cache-only** (not `full`. `full` scrapes and sends the weekly mail).
+7. Click the green **Run workflow** button.
+
+That reads the list already stored in `LatestReport` (or `sourcing_report.json` if the sheet cell is empty and the file is present), writes the company table back to `A1`/`A2`, and sends no email. People already on the list are not mailed. The next person who submits the form gets last week's startups in the welcome.
+
+### Clear or replace LatestReport by hand
+
+1. Open the form's response spreadsheet.
+2. Open the **LatestReport** tab.
+3. Select **A2** and delete it. **A1** is the report date; clear that too if you want the tab empty.
+4. With `A2` empty, the next signup gets "Your first list lands Monday."
+
+Do not paste the old wide table back into `A2`. The welcome script ignores a cell that still has LinkedIn profile links or a Confidence column. Use **cache-only** to put the company list back.
 
 ## Repost-to-unlock page
 

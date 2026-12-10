@@ -1,5 +1,6 @@
 import html
 import os
+import sys
 import time
 import json
 import re
@@ -1054,7 +1055,111 @@ def render_emails(final_data: list, subscribers: list, add_missing_owners: bool 
     return messages, company_table
 
 
-def cache_latest_report_in_sheet(html_content: str):
+def _cell_text(fragment: str) -> str:
+    text = re.sub(r"<br\s*/?>", " ", fragment or "", flags=re.IGNORECASE)
+    text = re.sub(r"<[^>]+>", "", text)
+    return html.unescape(text).strip()
+
+
+def _cell_href(fragment: str):
+    match = re.search(r"""href=['"]([^'"]+)['"]""", fragment or "", flags=re.IGNORECASE)
+    return html.unescape(match.group(1)).strip() if match else None
+
+
+def company_rows_from_html(table_html: str) -> list:
+    """Pull fund, startup, and homepage out of a cached report table.
+
+    Older LatestReport cells include founder names, profile links, and confidence.
+    Those columns are dropped here. A table that is already company-only is kept,
+    including a website link when that column exists.
+    """
+    if not table_html:
+        return []
+    rows = re.findall(r"<tr[^>]*>(.*?)</tr>", table_html, flags=re.IGNORECASE | re.DOTALL)
+    if not rows:
+        return []
+    header_cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", rows[0], flags=re.IGNORECASE | re.DOTALL)
+    headers = [_cell_text(cell).lower() for cell in header_cells]
+
+    def column(*names):
+        for name in names:
+            if name in headers:
+                return headers.index(name)
+        return None
+
+    fund_i = column("source context")
+    startup_i = column("startup")
+    website_i = column("website")
+    if fund_i is None or startup_i is None:
+        return []
+
+    records = []
+    for row in rows[1:]:
+        cells = re.findall(r"<t[dh][^>]*>(.*?)</t[dh]>", row, flags=re.IGNORECASE | re.DOTALL)
+
+        def cell(index):
+            if index is None or index >= len(cells):
+                return ""
+            return cells[index]
+
+        startup = _cell_text(cell(startup_i))
+        if not startup:
+            continue
+        website = None
+        if website_i is not None:
+            website = _cell_href(cell(website_i)) or _cell_text(cell(website_i))
+            if website in ("", "—", "-", "N/A", "n/a"):
+                website = None
+        records.append({
+            "fund": _cell_text(cell(fund_i)) or "N/A",
+            "startup": startup,
+            "website": website,
+        })
+    return records
+
+
+def load_json_report(path: str = REPORT_PATH):
+    """Last run's structured output, if this checkout still has the file."""
+    if not os.path.exists(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as handle:
+            data = json.load(handle)
+    except (OSError, json.JSONDecodeError) as exc:
+        print(f"[!] Could not read {path} ({exc}).")
+        return None
+    if isinstance(data, list) and data and all(isinstance(item, dict) and item.get("startup") for item in data):
+        return data
+    return None
+
+
+def records_for_cache(json_records, sheet_html: str) -> list:
+    """Sheet HTML first (that is the list last cached), then a local JSON file."""
+    from_sheet = company_rows_from_html(sheet_html or "")
+    if from_sheet:
+        return from_sheet
+    return list(json_records or [])
+
+
+def read_latest_report_cells():
+    """Return (date, html) from LatestReport. Empty strings when the tab is missing."""
+    creds_file = "credentials.json"
+    if not os.path.exists(creds_file):
+        raise FileNotFoundError(creds_file)
+    if not SPREADSHEET_ID:
+        raise RuntimeError("SPREADSHEET_ID is not set")
+    gc = gspread.service_account(filename=creds_file)
+    sh = gc.open_by_key(SPREADSHEET_ID)
+    try:
+        worksheet = sh.worksheet("LatestReport")
+    except gspread.WorksheetNotFound:
+        return "", ""
+    date_value = str(worksheet.acell("A1").value or "").strip()
+    html_value = str(worksheet.acell("A2").value or "").strip()
+    return date_value, html_value
+
+
+def cache_latest_report_in_sheet(html_content: str, report_date: str = None):
     creds_file = "credentials.json"
     if not os.path.exists(creds_file):
         print(f"    [-] Error: '{creds_file}' missing. Cannot update sheet cache.")
@@ -1073,8 +1178,8 @@ def cache_latest_report_in_sheet(html_content: str):
         except gspread.WorksheetNotFound:
             worksheet = sh.add_worksheet(title="LatestReport", rows="5", cols="2")
 
-        today_str = datetime.now(timezone.utc).strftime("%Y-%m-%d")
-        
+        today_str = (report_date or "").strip() or datetime.now(timezone.utc).strftime("%Y-%m-%d")
+
         worksheet.clear()
         worksheet.update(range_name='A1', values=[[today_str]])
         # A2 is what a new form subscriber is emailed. Company columns only,
@@ -1110,6 +1215,33 @@ def dispatch_brevo(message: dict):
         print(f"    [-] Failed to send to {message['email']} via Brevo: {e}")
 
 
+def cache_only():
+    """Rewrite LatestReport from the stored list. Does not scrape and does not email."""
+    print("[*] cache-only: rebuilding the company list from stored data. No email will be sent.")
+    sheet_date, sheet_html = "", ""
+    try:
+        sheet_date, sheet_html = read_latest_report_cells()
+    except Exception as exc:
+        print(f"[!] Could not read LatestReport ({exc}).")
+
+    json_records = load_json_report()
+    records = records_for_cache(json_records, sheet_html)
+    if not records:
+        print("[-] cache-only: no stored report to rebuild. LatestReport was left unchanged. No email was sent.")
+        return
+
+    table = build_company_table(records)
+    lowered = table.lower()
+    if "linkedin.com/in/" in lowered or ">confidence<" in lowered:
+        print("[-] cache-only: rebuilt table still looks like a founder report. Not written. No email was sent.")
+        return
+
+    source = "LatestReport" if company_rows_from_html(sheet_html) else REPORT_PATH
+    print(f"[*] cache-only: {len(records)} startup(s) from {source}.")
+    cache_latest_report_in_sheet(table, report_date=sheet_date)
+    print("[+] cache-only finished. No email was sent.")
+
+
 def send_report(final_data: list):
     if not final_data:
         print("[*] Sourcing engine returned zero NEW early-stage entities for this window.")
@@ -1143,6 +1275,10 @@ def send_report(final_data: list):
         dispatch_brevo(message)
 
 def main():
+    if "--cache-only" in sys.argv:
+        cache_only()
+        return
+
     print(f"[*] Initializing Grounded Sourcing Pipeline. "
           f"Cascade order: {[f'{p}/{m}' for p, m in MODEL_CASCADE]}")
 

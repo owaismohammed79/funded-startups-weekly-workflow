@@ -124,6 +124,64 @@ class ReportEmailTests(unittest.TestCase):
         self.assertEqual(owners[0]["email"], "mohammedowais.dev@gmail.com")
         self.assertIn("Ada Example", owners[0]["html"])
 
+    def test_old_sheet_html_becomes_company_only(self):
+        old = (
+            "<table border='1' cellpadding='10' style='border-collapse: collapse;'>"
+            "<tr><th>Source Context</th><th>Startup</th><th>Founders</th>"
+            "<th>LinkedIn Profiles</th><th>X Handles</th><th>Confidence</th></tr>"
+            "<tr><td>South Park Commons</td><td>Northwind Labs</td><td>Ada Example</td>"
+            "<td><a href='https://www.linkedin.com/in/ada-example'>LinkedIn 1</a></td>"
+            "<td><a href='https://x.com/adaexample'>X Profile 1</a></td><td>high</td></tr>"
+            "<tr><td>Sequoia Capital</td><td>Paper &amp; Kite</td><td>Cy Example</td>"
+            "<td>N/A</td><td>N/A</td><td>medium</td></tr>"
+            "</table>"
+        )
+        rows = script.company_rows_from_html(old)
+        self.assertEqual(
+            rows,
+            [
+                {"fund": "South Park Commons", "startup": "Northwind Labs", "website": None},
+                {"fund": "Sequoia Capital", "startup": "Paper & Kite", "website": None},
+            ],
+        )
+        table = script.build_company_table(rows)
+        for secret in ("Ada Example", "Cy Example", "linkedin.com", "adaexample", "Confidence", "high", "medium"):
+            self.assertNotIn(secret, table)
+        self.assertIn("Northwind Labs", table)
+        self.assertIn("Paper &amp; Kite", table)
+        self.assertIn(">Website<", table)
+
+    def test_company_html_keeps_an_existing_website(self):
+        cached = script.build_company_table(SAMPLE[:1])
+        rows = script.company_rows_from_html(cached)
+        self.assertEqual(rows[0]["startup"], "Northwind Labs")
+        self.assertEqual(rows[0]["website"], "https://northwindlabs.example")
+
+    def test_cache_source_uses_sheet_then_json(self):
+        sheet = (
+            "<table><tr><th>Source Context</th><th>Startup</th></tr>"
+            "<tr><td>First Round Capital</td><td>Harbor</td></tr></table>"
+        )
+        json_records = [{"fund": "Ignored", "startup": "Not Used", "founder_names": ["Ada Example"]}]
+        from_sheet = script.records_for_cache(json_records, sheet)
+        self.assertEqual(from_sheet[0]["startup"], "Harbor")
+        self.assertNotIn("founder_names", from_sheet[0])
+
+        from_json = script.records_for_cache(json_records, "")
+        table = script.build_company_table(from_json)
+        self.assertIn("Not Used", table)
+        self.assertNotIn("Ada Example", table)
+
+    def test_welcome_copy_does_not_mention_founders(self):
+        with open("apps-script/onFormSubmit.gs", encoding="utf-8") as handle:
+            source = handle.read()
+        chunk = source[source.index("var subject"):source.index("var props")].lower()
+        self.assertNotIn("founder", chunk)
+        self.assertNotIn("profile", chunk)
+        self.assertIn("here's last week's list of freshly funded startups", chunk)
+        self.assertIn("a new list goes out every monday", chunk)
+        self.assertIn("your first list lands monday", chunk)
+
     def test_startup_name_is_escaped(self):
         _, company_table = script.render_emails(
             SAMPLE,
