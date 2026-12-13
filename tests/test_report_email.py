@@ -21,6 +21,7 @@ SAMPLE = [
         "founder_names": ["Ada Example", "Bea Example"],
         "linkedin": ["https://www.linkedin.com/in/ada-example"],
         "x_handle": ["https://x.com/adaexample"],
+        "founder_emails": ["ada@northwind.example"],
         "confidence": ["high"],
     },
     {
@@ -111,6 +112,8 @@ class ReportEmailTests(unittest.TestCase):
         self.assertIn("x.com/adaexample", owner["html"])
         self.assertIn("Confidence", owner["html"])
         self.assertIn("high", owner["html"])
+        self.assertIn("ada@northwind.example", owner["html"])
+        self.assertIn(">Emails<", owner["html"])
         self.assertIn("https://northwindlabs.example", owner["html"])
 
     def test_missing_owner_still_receives_full_report_when_others_subscribed(self):
