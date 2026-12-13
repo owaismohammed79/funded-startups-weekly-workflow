@@ -1,4 +1,4 @@
-"""Founder X-handle and email enrichment: website scrape, free discovery, Apollo/Lusha."""
+"""Founder X-handle and email enrichment: website, free discovery, Hunter, Tomba, Apollo/Lusha."""
 
 from __future__ import annotations
 
@@ -6,8 +6,11 @@ import json
 import os
 import re
 from difflib import SequenceMatcher
-from urllib.parse import urljoin, urlparse
+from urllib.parse import unquote, urljoin, urlparse
 
+HUNTER_API_KEY = os.environ.get("HUNTER_API_KEY")
+TOMBA_API_KEY = os.environ.get("TOMBA_API_KEY")
+TOMBA_SECRET_KEY = os.environ.get("TOMBA_SECRET_KEY")
 APOLLO_API_KEY = os.environ.get("APOLLO_API_KEY")
 LUSHA_API_KEY = os.environ.get("LUSHA_API_KEY")
 
@@ -400,6 +403,165 @@ def _website_domain(website: str | None) -> str:
     return host
 
 
+def linkedin_handle_from_url(url: str) -> str:
+    match = re.search(r"linkedin\.com/in/([^/?#]+)", url or "", re.IGNORECASE)
+    return unquote(match.group(1)) if match else ""
+
+
+def _twitter_from_provider_field(
+    twitter_field: str | None,
+    founder_name: str,
+    startup: str,
+    context: str = "",
+) -> str | None:
+    if not twitter_field or not str(twitter_field).strip():
+        return None
+    raw = str(twitter_field).strip()
+    handle = x_url_to_handle(raw) if raw.startswith("http") else raw.lstrip("@").lower()
+    if not handle or handle in X_RESERVED:
+        return None
+    if verify_x_handle(handle, founder_name, startup, context, set()):
+        return x_handle_to_url(handle)
+    if x_slug_name_match_score(handle, founder_name) >= _MIN_NAME_SIM_FOR_X:
+        return x_handle_to_url(handle)
+    return None
+
+
+def _apply_provider_to_contacts(
+    provider: dict,
+    *,
+    need_x: bool,
+    need_email: bool,
+    email: str,
+    x_urls: list[str],
+) -> tuple[bool, bool, str, list[str], bool]:
+    """Returns updated need flags, email, x_urls, and whether provider contributed."""
+    used = False
+    if need_email and provider.get("email"):
+        email = provider["email"]
+        need_email = False
+        used = True
+    if need_x and provider.get("x_url"):
+        x_urls = _dedupe_x_urls(x_urls + [provider["x_url"]])
+        need_x = False
+        used = True
+    return need_x, need_email, email, x_urls, used
+
+
+def hunter_enrich_person(
+    founder_name: str,
+    startup: str,
+    website: str | None,
+    linkedin_urls: list[str] | None,
+    api_key: str | None = None,
+    http_get=None,
+) -> dict:
+    key = api_key or HUNTER_API_KEY
+    if not key:
+        return {}
+    first, last = split_name(founder_name)
+    domain = _website_domain(website)
+    params: dict[str, str] = {"api_key": key}
+    if domain and first and last:
+        params["domain"] = domain
+        params["first_name"] = first
+        params["last_name"] = last
+    elif linkedin_urls and linkedin_handle_from_url(linkedin_urls[0]):
+        params["linkedin_handle"] = linkedin_handle_from_url(linkedin_urls[0])
+        if first:
+            params["first_name"] = first
+        if last:
+            params["last_name"] = last
+    elif startup and first and last:
+        params["company"] = startup
+        params["first_name"] = first
+        params["last_name"] = last
+    else:
+        return {}
+
+    if http_get is None:
+        import requests
+
+        def http_get(url, **kwargs):
+            return requests.get(url, **kwargs)
+
+    try:
+        resp = http_get("https://api.hunter.io/v2/email-finder", params=params, timeout=20)
+        if resp.status_code in (401, 403, 429):
+            return {}
+        if resp.status_code == 404:
+            return {}
+        resp.raise_for_status()
+        data = resp.json().get("data") or {}
+    except Exception:
+        return {}
+
+    out: dict = {}
+    addr = (data.get("email") or "").strip()
+    if addr and "@" in addr:
+        out["email"] = addr
+    full_name = f"{data.get('first_name', '')} {data.get('last_name', '')}".strip()
+    x_url = _twitter_from_provider_field(
+        data.get("twitter"),
+        founder_name,
+        startup,
+        full_name or founder_name,
+    )
+    if x_url:
+        out["x_url"] = x_url
+    return out
+
+
+def tomba_enrich_person(
+    founder_name: str,
+    startup: str,
+    website: str | None,
+    api_key: str | None = None,
+    secret_key: str | None = None,
+    http_get=None,
+) -> dict:
+    key = api_key or TOMBA_API_KEY
+    secret = secret_key or TOMBA_SECRET_KEY
+    if not key or not secret:
+        return {}
+    first, last = split_name(founder_name)
+    domain = _website_domain(website)
+    if not domain or not first or not last:
+        return {}
+
+    if http_get is None:
+        import requests
+
+        def http_get(url, **kwargs):
+            return requests.get(url, **kwargs)
+
+    try:
+        resp = http_get(
+            "https://api.tomba.io/v1/email-finder",
+            params={"domain": domain, "first_name": first, "last_name": last},
+            headers={"X-Tomba-Key": key, "X-Tomba-Secret": secret},
+            timeout=20,
+        )
+        if resp.status_code in (401, 403, 429, 402):
+            return {}
+        if resp.status_code == 404:
+            return {}
+        resp.raise_for_status()
+        data = resp.json().get("data") or {}
+    except Exception:
+        return {}
+
+    out: dict = {}
+    addr = (data.get("email") or "").strip()
+    if addr and "@" in addr:
+        out["email"] = addr
+    context = (data.get("full_name") or founder_name) + " " + (data.get("company") or startup)
+    x_url = _twitter_from_provider_field(data.get("twitter"), founder_name, startup, context)
+    if x_url:
+        out["x_url"] = x_url
+    return out
+
+
 def apollo_enrich_person(
     founder_name: str,
     startup: str,
@@ -550,11 +712,14 @@ def run_founder_contact_waterfall(
     search_structured=None,
     search_general=None,
     http_get=default_http_get,
+    hunter_key: str | None = None,
+    tomba_key: str | None = None,
+    tomba_secret: str | None = None,
     apollo_key: str | None = None,
     lusha_key: str | None = None,
     use_cache: bool = True,
 ) -> dict:
-    """Website -> free discovery -> Apollo -> Lusha. Never invents handles."""
+    """Website -> free discovery -> Hunter -> Tomba -> Apollo -> Lusha. Never invents handles."""
     cache_key = (normalize_text(founder_name).lower(), normalize_text(startup).lower())
     if use_cache and cache_key in _enrichment_cache:
         cached = dict(_enrichment_cache[cache_key])
@@ -592,6 +757,36 @@ def run_founder_contact_waterfall(
     need_x = not x_urls
     need_email = not email
 
+    if (need_x or need_email) and bool(hunter_key or HUNTER_API_KEY):
+        hunter = hunter_enrich_person(
+            founder_name,
+            startup,
+            website,
+            existing_linkedin,
+            api_key=hunter_key,
+        )
+        need_x, need_email, email, x_urls, used = _apply_provider_to_contacts(
+            hunter, need_x=need_x, need_email=need_email, email=email, x_urls=x_urls
+        )
+        if used:
+            sources.append("hunter")
+
+    if (need_x or need_email) and bool(tomba_key or TOMBA_API_KEY) and bool(
+        tomba_secret or TOMBA_SECRET_KEY
+    ):
+        tomba = tomba_enrich_person(
+            founder_name,
+            startup,
+            website,
+            api_key=tomba_key,
+            secret_key=tomba_secret,
+        )
+        need_x, need_email, email, x_urls, used = _apply_provider_to_contacts(
+            tomba, need_x=need_x, need_email=need_email, email=email, x_urls=x_urls
+        )
+        if used:
+            sources.append("tomba")
+
     if (need_x or need_email) and bool(apollo_key or APOLLO_API_KEY):
         apollo = apollo_enrich_person(
             founder_name,
@@ -600,29 +795,18 @@ def run_founder_contact_waterfall(
             existing_linkedin,
             api_key=apollo_key,
         )
-        apollo_used = False
-        if need_email and apollo.get("email"):
-            email = apollo["email"]
-            apollo_used = True
-        if need_x and apollo.get("x_url"):
-            x_urls = _dedupe_x_urls(x_urls + [apollo["x_url"]])
-            apollo_used = True
-        if apollo_used:
+        need_x, need_email, email, x_urls, used = _apply_provider_to_contacts(
+            apollo, need_x=need_x, need_email=need_email, email=email, x_urls=x_urls
+        )
+        if used:
             sources.append("apollo")
-
-    need_x = not x_urls
-    need_email = not email
 
     if (need_x or need_email) and bool(lusha_key or LUSHA_API_KEY):
         lusha = lusha_enrich_person(founder_name, startup, website, api_key=lusha_key)
-        lusha_used = False
-        if need_email and lusha.get("email"):
-            email = lusha["email"]
-            lusha_used = True
-        if need_x and lusha.get("x_url"):
-            x_urls = _dedupe_x_urls(x_urls + [lusha["x_url"]])
-            lusha_used = True
-        if lusha_used:
+        need_x, need_email, email, x_urls, used = _apply_provider_to_contacts(
+            lusha, need_x=need_x, need_email=need_email, email=email, x_urls=x_urls
+        )
+        if used:
             sources.append("lusha")
 
     result = {

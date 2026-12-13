@@ -185,6 +185,14 @@ class ReportEmailTests(unittest.TestCase):
         self.assertIn("a new list goes out every monday", chunk)
         self.assertIn("your first list lands monday", chunk)
 
+    def test_devto_markdown_excludes_founder_emails(self):
+        md = script.generate_markdown_report(SAMPLE)
+        self.assertNotIn("ada@northwind.example", md)
+        self.assertNotIn(">Emails<", md)
+        self.assertNotIn("| Emails |", md)
+        self.assertIn("x.com/adaexample", md)
+        self.assertIn("Ada Example", md)
+
     def test_startup_name_is_escaped(self):
         _, company_table = script.render_emails(
             SAMPLE,

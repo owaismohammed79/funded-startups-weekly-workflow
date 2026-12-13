@@ -27,7 +27,7 @@ The pipeline runs as five stages, triggered weekly by a GitHub Actions cron job:
 3. **Founder resolution** — two paths depending on the source:
    - **YC ground-truth path** — for YC companies, the pipeline resolves the company slug against a daily-refreshed YC index and scrapes the "Active Founders" block directly from YC's own page. Zero LLM tokens, zero search credits, zero hallucination surface.
    - **Adaptive search + LLM path** — for everyone else, founder names are extracted from the already-fetched article text first (free), then via up to three widening search queries (VC abbreviations, stripped corporate suffixes, and finally an LLM-generated refined query) if that comes up empty.
-   - **Founder contact waterfall** (per founder, after names are known) — (1) scrape the startup homepage and common `/about`/`/team` paths for personal X handles (company handles are filtered out); (2) targeted `site:x.com` / `site:twitter.com` search, article text, and GitHub `twitter_username` hints; (3) optional **Apollo.io** person match (`APOLLO_API_KEY`) for X URL and work email; (4) optional **Lusha** backup (`LUSHA_API_KEY`). Paid APIs are skipped when keys are missing and are not called when earlier steps already found what is needed.
+   - **Founder contact waterfall** (per founder, after names are known) — (1) scrape the startup homepage and common `/about`/`/team` paths for personal X handles (company handles are filtered out); (2) targeted `site:x.com` / `site:twitter.com` search, article text, and GitHub `twitter_username` hints; (3) **Hunter.io** email finder (`HUNTER_API_KEY`, free tier — domain + name or LinkedIn handle); (4) **Tomba** email finder (`TOMBA_API_KEY` + `TOMBA_SECRET_KEY`, free tier — respects 429/daily limits); (5) optional **Apollo.io** / **Lusha** only when those keys are explicitly set and earlier steps still miss X or email. Founder emails appear in the owner digest and sheet outputs but are **not** published to DEV.to.
 4. **Deterministic scoring** — every candidate LinkedIn/X URL is scored on three independent signals: fuzzy match between the founder's name and the profile URL slug (`difflib.SequenceMatcher`), whether the startup's name appears in that specific search result's own snippet, and whether the URL was independently returned by two differently-phrased queries. Candidates ≥65 points are auto-accepted; candidates between 35–65 are handed to the LLM as a fixed, enumerated menu where it can only pick an index or reject — it cannot emit a new URL.
 5. **State + delivery** — a cross-run ledger (`data/state/seen_startups.json`) is committed back to the repo so the same startup is never reported twice. Owais receives the full founder report by email (Brevo, one message per inbox). Everyone else who subscribed through the Google Form receives a company-only digest: fund or program, startup, and homepage when one was found. That same company table is cached in the sheet for people who subscribe mid-week. A separate markdown report is still auto-published to DEV.to with founder details.
 
@@ -71,8 +71,11 @@ Go to **Settings → Secrets and variables → Actions** and add:
 | `DEV_TO_API_KEY` | Optional | Enables auto-publishing the weekly report to DEV.to |
 | `DEV_TO_ORG_ID` | Optional | Publish under an organization instead of your personal account |
 | `YC_OSS_URL` | Optional | Override for the YC directory mirror endpoint |
-| `APOLLO_API_KEY` | Optional | Apollo.io people match — founder X URL and email when free steps miss |
-| `LUSHA_API_KEY` | Optional | Lusha person lookup — backup when Apollo is unset or returns nothing |
+| `HUNTER_API_KEY` | Optional | Hunter.io email finder (50 free credits/mo) — work email and Twitter handle |
+| `TOMBA_API_KEY` | Optional | Tomba email finder (25 free credits/mo); pair with `TOMBA_SECRET_KEY` |
+| `TOMBA_SECRET_KEY` | Optional | Tomba API secret (`X-Tomba-Secret` header) |
+| `APOLLO_API_KEY` | Optional | Apollo.io people match (paid plan) — only after Hunter/Tomba when key is set |
+| `LUSHA_API_KEY` | Optional | Lusha person lookup (paid plan) — last-resort backup when key is set |
 
 ### 4. Run it
 

@@ -869,21 +869,19 @@ def generate_markdown_report(final_data: list) -> str:
     """Converts the extracted data into Markdown table."""
     md = "### Autonomous OSINT Intelligence Report\n\n"
     md += "Here are the verified early-stage startup founders extracted by our autonomous AI pipeline this week.\n\n"
-    md += "| Source Context | Startup | Founders | LinkedIn Profiles | X Handles | Emails |\n"
-    md += "| :--- | :--- | :--- | :--- | :--- | :--- |\n"
+    md += "| Source Context | Startup | Founders | LinkedIn Profiles | X Handles |\n"
+    md += "| :--- | :--- | :--- | :--- | :--- |\n"
 
     for entry in final_data:
         names_list = entry.get("founder_names", [])
         founder_names_str = ", ".join(names_list) if names_list else "N/A"
         linkedin_md = format_links_markdown(entry.get("linkedin", []), "LinkedIn")
         x_md = format_links_markdown(entry.get("x_handle", []), "X Profile")
-        emails = entry.get("founder_emails") or []
-        email_str = ", ".join(e for e in emails if e) if any(emails) else "N/A"
 
         fund = entry.get("fund", "N/A")
         startup = entry.get("startup", "N/A")
 
-        md += f"| {fund} | {startup} | {founder_names_str} | {linkedin_md} | {x_md} | {email_str} |\n"
+        md += f"| {fund} | {startup} | {founder_names_str} | {linkedin_md} | {x_md} |\n"
 
     md += "\n---\n*Automated weekly intelligence report powered by Groq, Tavily, and GitHub Actions.*"
     return md

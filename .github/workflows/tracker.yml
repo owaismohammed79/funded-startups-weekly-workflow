@@ -51,6 +51,9 @@ jobs:
           DEV_TO_API_KEY: ${{ secrets.DEV_TO_API_KEY }}
           DEV_TO_ORG_ID: ${{ secrets.DEV_TO_ORG_ID }}
           YC_OSS_URL: ${{ secrets.YC_OSS_URL }}
+          HUNTER_API_KEY: ${{ secrets.HUNTER_API_KEY }}
+          TOMBA_API_KEY: ${{ secrets.TOMBA_API_KEY }}
+          TOMBA_SECRET_KEY: ${{ secrets.TOMBA_SECRET_KEY }}
           APOLLO_API_KEY: ${{ secrets.APOLLO_API_KEY }}
           LUSHA_API_KEY: ${{ secrets.LUSHA_API_KEY }}
         run: |
