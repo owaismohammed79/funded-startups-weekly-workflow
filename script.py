@@ -12,6 +12,12 @@ import gspread
 from groq import Groq, APIStatusError
 from tavily import TavilyClient
 
+from founder_enrichment import (
+    run_founder_contact_waterfall,
+    x_slug_name_match_score,
+    x_url_to_handle,
+)
+
 try:
     from dotenv import load_dotenv
     load_dotenv()
@@ -639,6 +645,9 @@ def slug_name_match_score(url: str, founder_name: str) -> float:
     and doesn't disappear just because Tavily truncated the surrounding text.
     Returns a 0.0-1.0 ratio via difflib (stdlib, no extra dependency).
     """
+    x_handle = x_url_to_handle(url)
+    if x_handle:
+        return x_slug_name_match_score(x_handle, founder_name)
     slug_match = re.search(r"/in/([\w\-]+)/?$", url, re.IGNORECASE)
     if not slug_match:
         return 0.0
@@ -718,13 +727,50 @@ def arbitrate_medium_confidence(founder_name: str, startup: str, candidates: lis
     return None
 
 
-def enrich_specific_founder(startup: str, founder_name: str) -> dict:
+def _merge_contact_waterfall(
+    result: dict,
+    startup: str,
+    founder_name: str,
+    website: str | None,
+    raw_news: str | None,
+) -> dict:
+    contacts = run_founder_contact_waterfall(
+        startup=startup,
+        founder_name=founder_name,
+        website=website,
+        raw_news=raw_news,
+        existing_x=result.get("x_handle", []),
+        existing_linkedin=result.get("linkedin", []),
+        existing_email=result.get("email"),
+        search_structured=search_tavily_social_structured,
+        search_general=search_tavily_general,
+    )
+    if contacts.get("x_handle"):
+        result["x_handle"] = contacts["x_handle"]
+    if contacts.get("email"):
+        result["email"] = contacts["email"]
+    return result
+
+
+def enrich_specific_founder(
+    startup: str,
+    founder_name: str,
+    website: str | None = None,
+    raw_news: str | None = None,
+) -> dict:
     """Tiered, multi-signal founder verification.
     Two independently-phrased queries feed a deterministic scorer (Stage A+B);
     the LLM is only invoked as a bounded arbiter over medium-confidence ties
     (Stage C), never as the URL source of truth.
+    Website scrape, targeted X search, then optional Apollo/Lusha fill gaps.
     """
-    result = {"founder_name": founder_name, "linkedin": [], "x_handle": [], "confidence": "rejected"}
+    result = {
+        "founder_name": founder_name,
+        "linkedin": [],
+        "x_handle": [],
+        "email": None,
+        "confidence": "rejected",
+    }
 
     company_query = search_tavily_social_structured(
         f'"{founder_name}" "{startup}"',
@@ -749,11 +795,11 @@ def enrich_specific_founder(startup: str, founder_name: str) -> dict:
             candidates_raw[r["url"]] = r["content"]
 
     if not candidates_raw:
-        return result
+        return _merge_contact_waterfall(result, startup, founder_name, website, raw_news)
 
     scored = score_candidates(candidates_raw, founder_name, startup, overlap)
     if not scored:
-        return result
+        return _merge_contact_waterfall(result, startup, founder_name, website, raw_news)
 
     high = [c for c in scored if c["score"] >= HIGH_CONFIDENCE_THRESHOLD]
     medium = [c for c in scored if MEDIUM_CONFIDENCE_THRESHOLD <= c["score"] < HIGH_CONFIDENCE_THRESHOLD]
@@ -778,7 +824,7 @@ def enrich_specific_founder(startup: str, founder_name: str) -> dict:
         else:
             result["x_handle"].append(c["url"])
 
-    return result
+    return _merge_contact_waterfall(result, startup, founder_name, website, raw_news)
 
 def format_links(links_array: list, label: str) -> str:
     if not links_array or not isinstance(links_array, list):
@@ -958,13 +1004,15 @@ def build_full_table(final_data: list) -> str:
     rows = [
         "<table border='1' cellpadding='10' style='border-collapse: collapse;'>",
         "<tr><th>Source Context</th><th>Startup</th><th>Website</th><th>Founders</th>"
-        "<th>LinkedIn Profiles</th><th>X Handles</th><th>Confidence</th></tr>",
+        "<th>LinkedIn Profiles</th><th>X Handles</th><th>Emails</th><th>Confidence</th></tr>",
     ]
     for entry in final_data:
         names_list = entry.get("founder_names", [])
         founder_names_str = ", ".join(str(name) for name in names_list) if names_list else "N/A"
         linkedin_html = format_links(entry.get("linkedin", []), "LinkedIn")
         x_html = format_links(entry.get("x_handle", []), "X Profile")
+        emails = entry.get("founder_emails") or []
+        email_str = ", ".join(_esc(e) for e in emails if e) if any(emails) else "N/A"
         confidence_list = entry.get("confidence", [])
         confidence_str = ", ".join(str(item) for item in confidence_list) if confidence_list else "N/A"
         rows.append(
@@ -975,6 +1023,7 @@ def build_full_table(final_data: list) -> str:
             f"<td>{_esc(founder_names_str)}</td>"
             f"<td>{linkedin_html}</td>"
             f"<td>{x_html}</td>"
+            f"<td>{email_str}</td>"
             f"<td>{_esc(confidence_str)}</td>"
             "</tr>"
         )
@@ -1341,14 +1390,30 @@ def main():
                     "founder_names": [],
                     "linkedin": [],
                     "x_handle": [],
+                    "founder_emails": [],
                     "confidence": [],
                 }
                 for f in yc_founders[:3]:
                     if not (f.get("linkedin") or f.get("x_handle")):
                         continue
+                    merged = _merge_contact_waterfall(
+                        {
+                            "founder_name": f["founder_name"],
+                            "linkedin": list(f.get("linkedin", [])),
+                            "x_handle": list(f.get("x_handle", [])),
+                            "email": None,
+                        },
+                        startup,
+                        f["founder_name"],
+                        website,
+                        raw_news,
+                    )
+                    if not (merged.get("linkedin") or merged.get("x_handle")):
+                        continue
                     startup_record["founder_names"].append(f["founder_name"])
-                    startup_record["linkedin"].extend(f.get("linkedin", []))
-                    startup_record["x_handle"].extend(f.get("x_handle", []))
+                    startup_record["linkedin"].extend(merged.get("linkedin", []))
+                    startup_record["x_handle"].extend(merged.get("x_handle", []))
+                    startup_record["founder_emails"].append(merged.get("email") or "")
                     startup_record["confidence"].append("verified")
 
                 if startup_record["founder_names"]:
@@ -1382,6 +1447,7 @@ def main():
                 "founder_names": [],
                 "linkedin": [],
                 "x_handle": [],
+                "founder_emails": [],
                 "confidence": [],
             }
 
@@ -1393,13 +1459,17 @@ def main():
                     break
 
                 print(f"        [+] Extracting targeted URLs for {name}...")
-                founder_profile = enrich_specific_founder(startup, name)
+                founder_profile = enrich_specific_founder(
+                    startup, name, website=website, raw_news=raw_news
+                )
                 tier = founder_profile.get("confidence", "rejected")
 
-                if tier in ("high", "medium") and (founder_profile.get("linkedin") or founder_profile.get("x_handle")):
+                has_profiles = founder_profile.get("linkedin") or founder_profile.get("x_handle")
+                if tier in ("high", "medium") and has_profiles:
                     startup_record["founder_names"].append(founder_profile.get("founder_name", name))
                     startup_record["linkedin"].extend(founder_profile.get("linkedin", []))
                     startup_record["x_handle"].extend(founder_profile.get("x_handle", []))
+                    startup_record["founder_emails"].append(founder_profile.get("email") or "")
                     startup_record["confidence"].append(tier)
                     verified_count += 1
                     print(f"        [+] Accepted {name} at '{tier}' confidence.")
