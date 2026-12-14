@@ -147,11 +147,15 @@ In the log you will see:
 
 | Table line | Meaning |
 |---|---|
-| **PASS** | That secret is set and the provider’s free account/usage endpoint accepted it. Hunter/Tomba lines also show remaining credits or requests when the API returns them. |
+| **PASS** | That secret is set and the provider’s free account/usage endpoint accepted it. Hunter also prints remaining credits when returned. |
 | **FAIL** | The secret is set but rejected (wrong key, expired, bad org id, etc.). The workflow ends red so you notice. |
 | **SKIPPED (not set)** | That secret is empty in GitHub — optional for your setup, so no error. |
 
 After the table, the job runs `python -m unittest discover -s tests` and prints a **DEV.to markdown preview** built from fixture data (not live scraping). The preview must not contain founder email addresses.
+
+Tomba is **not** part of the smoke test (optional backup enrichment only; leave `TOMBA_*` secrets unset if you do not use Tomba).
+
+For **DEV.to org** publish: keep `DEV_TO_ORG_ID` as the numeric id (e.g. `17071` for freshly-funded). The smoke check loads `GET /api/organizations/freshly-funded` (override slug with optional `DEV_TO_ORG_SLUG`) and confirms the JSON `id` matches `DEV_TO_ORG_ID`.
 
 Locally: `pip install requests groq tavily-python gspread python-dotenv` then `python smoke_test.py` with the same env vars as production.
 

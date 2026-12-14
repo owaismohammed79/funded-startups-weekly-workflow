@@ -12,7 +12,8 @@ What it does:
      founder emails stay out of that markdown (same rule as production).
 
 What it deliberately does NOT do:
-  - Tavily search, Hunter email-finder, Tomba email-finder, Groq chat, Brevo send
+  - Tavily search, Hunter email-finder, Groq chat, Brevo send
+  (Tomba is not checked here — optional backup only; pipeline skips it when unset.)
   - Google Sheets writes, ledger commits, DEV.to publish
 
 Exit code 1 if any *configured* secret fails validation (missing secrets are SKIPPED).
@@ -138,32 +139,6 @@ def check_hunter(_key: str) -> CheckResult:
     return CheckResult("Hunter.io", "PASS", f"account OK (credits remaining {remaining})")
 
 
-def check_tomba_pair() -> CheckResult:
-    api_key = _secret("TOMBA_API_KEY")
-    secret = _secret("TOMBA_SECRET_KEY")
-    if not api_key:
-        return CheckResult("Tomba", "SKIPPED (not set)", "TOMBA_API_KEY not configured")
-    if not secret:
-        return CheckResult("Tomba", "SKIPPED (not set)", "TOMBA_SECRET_KEY not configured")
-    resp = _http_get(
-        "https://api.tomba.io/v1/me",
-        headers={"X-Tomba-Key": api_key, "X-Tomba-Secret": secret},
-    )
-    if resp.status_code == 429:
-        return CheckResult("Tomba", "FAIL", "rate limited (429) — try again later")
-    if resp.status_code in (401, 403):
-        return CheckResult("Tomba", "FAIL", f"/me HTTP {resp.status_code}")
-    resp.raise_for_status()
-    payload = resp.json()
-    remaining = (
-        payload.get("remaining")
-        or payload.get("data", {}).get("remaining")
-        or payload.get("data", {}).get("searches", {}).get("remaining")
-    )
-    detail = f"/me OK (remaining requests {remaining})" if remaining is not None else "/me OK"
-    return CheckResult("Tomba", "PASS", detail)
-
-
 def check_apollo(_key: str) -> CheckResult:
     key = _secret("APOLLO_API_KEY")
     resp = _http_get(
@@ -202,25 +177,42 @@ def check_devto_user(_key: str) -> CheckResult:
 
 
 def check_devto_org() -> CheckResult:
+    """
+    DEV.to resolves organizations by slug (username), not numeric id in the URL.
+    script.py still publishes with DEV_TO_ORG_ID (integer). This check loads the
+    org by slug and confirms the API returns the same id as your secret.
+    """
     api_key = _secret("DEV_TO_API_KEY")
-    org_raw = _secret("DEV_TO_ORG_ID")
+    org_id = _secret("DEV_TO_ORG_ID")
     if not api_key:
         return CheckResult("DEV.to org", "SKIPPED (not set)", "DEV_TO_API_KEY required to validate org")
-    if not org_raw:
+    if not org_id:
         return CheckResult("DEV.to org", "SKIPPED (not set)", "DEV_TO_ORG_ID not configured (personal publish OK)")
-    if not re.fullmatch(r"\d+", org_raw):
+    if not re.fullmatch(r"\d+", org_id):
         return CheckResult("DEV.to org", "FAIL", "DEV_TO_ORG_ID must be a numeric organization id")
+    # Default slug for this repo's org; override with DEV_TO_ORG_SLUG if you use another org.
+    slug = _secret("DEV_TO_ORG_SLUG") or "freshly-funded"
     resp = _http_get(
-        f"https://dev.to/api/organizations/{org_raw}",
+        f"https://dev.to/api/organizations/{slug}",
         headers={"api-key": api_key},
     )
     if resp.status_code == 404:
-        return CheckResult("DEV.to org", "FAIL", f"organization {org_raw} not found")
+        return CheckResult("DEV.to org", "FAIL", f"organizations/{slug} not found")
     if resp.status_code in (401, 403):
-        return CheckResult("DEV.to org", "FAIL", f"organizations/{org_raw} HTTP {resp.status_code}")
+        return CheckResult("DEV.to org", "FAIL", f"organizations/{slug} HTTP {resp.status_code}")
     resp.raise_for_status()
-    name = resp.json().get("name") or resp.json().get("username") or org_raw
-    return CheckResult("DEV.to org", "PASS", f"org {org_raw} OK ({name})")
+    body = resp.json()
+    api_id = body.get("id")
+    if api_id is None:
+        return CheckResult("DEV.to org", "FAIL", f"organizations/{slug} response missing id")
+    if str(api_id) != str(org_id):
+        return CheckResult(
+            "DEV.to org",
+            "FAIL",
+            f"DEV_TO_ORG_ID is {org_id} but organizations/{slug} returned id {api_id}",
+        )
+    name = body.get("name") or body.get("username") or slug
+    return CheckResult("DEV.to org", "PASS", f"@{slug} OK (id {org_id}, {name})")
 
 
 def run_credential_checks() -> list[CheckResult]:
@@ -237,7 +229,6 @@ def run_credential_checks() -> list[CheckResult]:
 
     # Optional enrichment / publish keys.
     results.append(_check_optional("HUNTER_API_KEY", "Hunter.io", check_hunter))
-    results.append(check_tomba_pair())
 
     results.append(_check_optional("APOLLO_API_KEY", "Apollo.io", check_apollo))
     results.append(_check_optional("LUSHA_API_KEY", "Lusha", check_lusha))
