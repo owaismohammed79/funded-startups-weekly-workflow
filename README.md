@@ -81,7 +81,9 @@ Go to **Settings → Secrets and variables → Actions** and add:
 
 Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. Leave **mode** on `full` for a normal scrape and email. It also runs every Monday at 04:30 UTC.
 
-To refresh the cached list for new subscribers without emailing anyone, use **mode** `cache-only`. The clicks are in [Refresh the cached list](#refresh-the-cached-list-no-email) below. That dropdown is read from `main`, so it shows up after this change is merged.
+To refresh the cached list for new subscribers without emailing anyone, use **mode** `cache-only`. The clicks are in [Refresh the cached list](#refresh-the-cached-list-no-email) below.
+
+To validate API keys and run unit tests **without spending enrichment credits or emailing anyone**, use **mode** `smoke-test` (see [Smoke test (dry run)](#smoke-test-dry-run)).
 
 ### Running locally
 
@@ -103,6 +105,7 @@ You'll also need a `credentials.json` Google service-account key in the project 
 ├── apps-script/onFormSubmit.gs     # welcome mail for a new form subscriber
 ├── data/state/seen_startups.json   # cross-run dedupe ledger (git-committed)
 ├── script.py                       # the entire pipeline
+├── smoke_test.py                   # GitHub Actions smoke-test mode (secrets + unit tests)
 ├── founder_enrichment.py           # website X scrape + Apollo/Lusha waterfall
 ├── unlock/                         # repost-to-unlock page (Cloudflare Pages)
 ├── .env.sample                     # required environment variables
@@ -125,6 +128,32 @@ After a run with new startups, the company table (only) is written to the `Lates
 If a Monday run finds nothing new, `LatestReport` is left as-is, which keeps the previous company digest available for new subscribers.
 
 If `A2` still holds the old wide table, the welcome script skips it and sends the short note instead. `cache-only` rewrites `A2` from that stored table (fund and startup, plus a website when the cell already has one) and does not email the list.
+
+### Smoke test (dry run)
+
+Use this after you add or rotate secrets, or before your first real Monday run.
+
+1. Open the repository on GitHub.
+2. Click **Actions**.
+3. Click **Weekly Founder Sourcing Pipeline** in the left sidebar.
+4. Click **Run workflow**.
+5. Choose branch **main**.
+6. Set **mode** to **smoke-test**.
+7. Click **Run workflow**.
+
+The job uses your real GitHub Secrets but **does not** scrape startups, send Brevo mail, write Google Sheets, publish DEV.to, or commit `data/state/seen_startups.json`.
+
+In the log you will see:
+
+| Table line | Meaning |
+|---|---|
+| **PASS** | That secret is set and the provider’s free account/usage endpoint accepted it. Hunter/Tomba lines also show remaining credits or requests when the API returns them. |
+| **FAIL** | The secret is set but rejected (wrong key, expired, bad org id, etc.). The workflow ends red so you notice. |
+| **SKIPPED (not set)** | That secret is empty in GitHub — optional for your setup, so no error. |
+
+After the table, the job runs `python -m unittest discover -s tests` and prints a **DEV.to markdown preview** built from fixture data (not live scraping). The preview must not contain founder email addresses.
+
+Locally: `pip install requests groq tavily-python gspread python-dotenv` then `python smoke_test.py` with the same env vars as production.
 
 ### Refresh the cached list (no email)
 
