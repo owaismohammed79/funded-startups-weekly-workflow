@@ -22,7 +22,7 @@ Every extracted fact has to survive a verification step that doesn't depend on t
 
 The pipeline runs as five stages, triggered weekly by a GitHub Actions cron job:
 
-1. **Trigger** — GitHub Actions cron (`30 4 * * 1`, every Monday) or manual `workflow_dispatch`.
+1. **Trigger** — GitHub Actions cron (`30 3 * * 1`, every Monday ≈ **9:00 IST**) or manual `workflow_dispatch` with mode **`full`**.
 2. **Startup discovery** — Tavily search across a tracked list of VCs (Y Combinator, a16z, Sequoia, Founders Fund, South Park Commons, Lightspeed, First Round), scoped to a dynamic 270-day funding window. Results are passed through an LLM cascade (Groq `gpt-oss-120b` → `gpt-oss-20b` → `qwen3.6-27b`) that must return a verbatim evidence quote for every startup it extracts — quotes that don't match the source text are discarded as hallucinations, and known unicorns/mature companies are explicitly excluded.
 3. **Founder resolution** — two paths depending on the source:
    - **YC ground-truth path** — for YC companies, the pipeline resolves the company slug against a daily-refreshed YC index and scrapes the "Active Founders" block directly from YC's own page. Zero LLM tokens, zero search credits, zero hallucination surface.
@@ -79,7 +79,9 @@ Go to **Settings → Secrets and variables → Actions** and add:
 
 ### 4. Run it
 
-Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. Leave **mode** on `full` for a normal scrape and email. It also runs every Monday at 04:30 UTC.
+Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. Leave **mode** on **`full`** for a normal scrape and email.
+
+The Monday job is scheduled for **9:00 IST** (`30 3 * * 1` UTC). GitHub often **starts scheduled jobs late** (check the run’s timestamp in Actions; past weeks have sometimes started hours after the cron). **`smoke-test` is not the weekly run** — it only checks API keys and tests.
 
 To refresh the cached list for new subscribers without emailing anyone, use **mode** `cache-only`. The clicks are in [Refresh the cached list](#refresh-the-cached-list-no-email) below.
 

@@ -1,12 +1,16 @@
 name: Weekly Founder Sourcing Pipeline
 
+# Monday schedule uses UTC. 3:30 UTC ≈ 9:00 IST. GitHub often DELAYS scheduled
+# jobs (sometimes hours); compare createdAt in Actions history to this cron.
+# Only workflow_dispatch with mode smoke-test runs smoke_test.py — not the cron.
+
 on:
   schedule:
-    - cron: "30 4 * * 1"
+    - cron: "30 3 * * 1"
   workflow_dispatch:
     inputs:
       mode:
-        description: "full = scrape + email. cache-only = refresh sheet cache, no email. smoke-test = validate secrets + unit tests only."
+        description: "full = weekly scrape + email. cache-only = sheet cache only. smoke-test = secrets + tests only (NOT the weekly run)."
         type: choice
         default: full
         options:
@@ -19,10 +23,22 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    env:
+      # Cron must always run the real pipeline. Manual default is also full.
+      PIPELINE_MODE: ${{ github.event_name == 'schedule' && 'full' || (github.event.inputs.mode || 'full') }}
 
     steps:
       - name: Checkout Source Assets
         uses: actions/checkout@v4
+
+      - name: Resolve run mode
+        run: |
+          echo "event=${{ github.event_name }} mode=${PIPELINE_MODE}"
+          if [ "${{ github.event_name }}" = "schedule" ]; then
+            echo "Scheduled Monday run → full pipeline (scrape, email, ledger)."
+          elif [ "${PIPELINE_MODE}" = "smoke-test" ]; then
+            echo "::warning::smoke-test does NOT send the weekly email or scrape new startups. Choose mode 'full' for the real Monday run."
+          fi
 
       - name: Initialize Environment Manager (uv)
         uses: astral-sh/setup-uv@v5
@@ -36,7 +52,7 @@ jobs:
         run: uv pip install --system groq tavily-python gspread requests
 
       - name: Create Google Service Account Key
-        if: github.event.inputs.mode != 'smoke-test'
+        if: env.PIPELINE_MODE != 'smoke-test'
         run: |
           echo '${{ secrets.GCP_SA_KEY }}' > credentials.json
 
@@ -60,20 +76,18 @@ jobs:
           APOLLO_API_KEY: ${{ secrets.APOLLO_API_KEY }}
           LUSHA_API_KEY: ${{ secrets.LUSHA_API_KEY }}
         run: |
-          if [ "${{ github.event.inputs.mode }}" = "cache-only" ]; then
-            python script.py --cache-only
-          elif [ "${{ github.event.inputs.mode }}" = "smoke-test" ]; then
-            python smoke_test.py
-          else
-            python script.py
-          fi
+          case "${PIPELINE_MODE}" in
+            cache-only) python script.py --cache-only ;;
+            smoke-test) python smoke_test.py ;;
+            *) python script.py ;;
+          esac
 
       - name: Delete Service Account Key
         if: always()
         run: rm -f credentials.json
 
       - name: Persist Sourcing Report Data
-        if: always() && github.event.inputs.mode != 'smoke-test'
+        if: always() && env.PIPELINE_MODE != 'smoke-test'
         uses: actions/upload-artifact@v4
         with:
           name: sourcing-intelligence-data
@@ -81,7 +95,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Commit Cross-Run Ledger
-        if: always() && github.event.inputs.mode != 'smoke-test'
+        if: always() && env.PIPELINE_MODE != 'smoke-test'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
