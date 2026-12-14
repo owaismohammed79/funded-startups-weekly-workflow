@@ -22,7 +22,7 @@ Every extracted fact has to survive a verification step that doesn't depend on t
 
 The pipeline runs as five stages, triggered weekly by a GitHub Actions cron job:
 
-1. **Trigger** — GitHub Actions cron (`30 4 * * 1`, every Monday) or manual `workflow_dispatch`.
+1. **Trigger** — GitHub Actions cron (`30 4 * * 1`, every Monday ≈ **10:00 IST**) or manual `workflow_dispatch` with mode **`full`**.
 2. **Startup discovery** — Tavily search across a tracked list of VCs (Y Combinator, a16z, Sequoia, Founders Fund, South Park Commons, Lightspeed, First Round), scoped to a dynamic 270-day funding window. Results are passed through an LLM cascade (Groq `gpt-oss-120b` → `gpt-oss-20b` → `qwen3.6-27b`) that must return a verbatim evidence quote for every startup it extracts — quotes that don't match the source text are discarded as hallucinations, and known unicorns/mature companies are explicitly excluded.
 3. **Founder resolution** — two paths depending on the source:
    - **YC ground-truth path** — for YC companies, the pipeline resolves the company slug against a daily-refreshed YC index and scrapes the "Active Founders" block directly from YC's own page. Zero LLM tokens, zero search credits, zero hallucination surface.
@@ -79,7 +79,9 @@ Go to **Settings → Secrets and variables → Actions** and add:
 
 ### 4. Run it
 
-Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. Leave **mode** on `full` for a normal scrape and email. It also runs every Monday at 04:30 UTC.
+Go to the **Actions** tab → **Weekly Founder Sourcing Pipeline** → **Run workflow**. Leave **mode** on **`full`** for a normal scrape and email.
+
+The Monday job is scheduled for **10:00 IST** (`30 4 * * 1` UTC). GitHub often **starts scheduled jobs late** (check the run’s timestamp in Actions). **`cache-only`** and **`smoke-test`** do not send the weekly founder/company mail — use **`full`** for the real Monday run. The `unlock/` repost page is separate (Cloudflare Pages) and does not affect this workflow.
 
 To refresh the cached list for new subscribers without emailing anyone, use **mode** `cache-only`. The clicks are in [Refresh the cached list](#refresh-the-cached-list-no-email) below.
 
@@ -147,11 +149,15 @@ In the log you will see:
 
 | Table line | Meaning |
 |---|---|
-| **PASS** | That secret is set and the provider’s free account/usage endpoint accepted it. Hunter/Tomba lines also show remaining credits or requests when the API returns them. |
+| **PASS** | That secret is set and the provider’s free account/usage endpoint accepted it. Hunter also prints remaining credits when returned. |
 | **FAIL** | The secret is set but rejected (wrong key, expired, bad org id, etc.). The workflow ends red so you notice. |
 | **SKIPPED (not set)** | That secret is empty in GitHub — optional for your setup, so no error. |
 
 After the table, the job runs `python -m unittest discover -s tests` and prints a **DEV.to markdown preview** built from fixture data (not live scraping). The preview must not contain founder email addresses.
+
+Tomba is **not** part of the smoke test (optional backup enrichment only; leave `TOMBA_*` secrets unset if you do not use Tomba).
+
+For **DEV.to org** publish: keep `DEV_TO_ORG_ID` as the numeric id (e.g. `17071` for freshly-funded). The smoke check loads `GET /api/organizations/freshly-funded` (override slug with optional `DEV_TO_ORG_SLUG`) and confirms the JSON `id` matches `DEV_TO_ORG_ID`.
 
 Locally: `pip install requests groq tavily-python gspread python-dotenv` then `python smoke_test.py` with the same env vars as production.
 

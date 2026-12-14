@@ -45,13 +45,31 @@ class SmokeCredentialTests(unittest.TestCase):
         self.assertEqual(row.status, "PASS")
         self.assertIn("42", row.detail)
 
-    def test_tomba_429_is_fail_not_crash(self):
-        with patch.object(smoke_test, "_http_get", return_value=_Resp(429, {})):
-            os.environ["TOMBA_API_KEY"] = "tk"
-            os.environ["TOMBA_SECRET_KEY"] = "ts"
-            row = smoke_test.check_tomba_pair()
+    def test_devto_org_uses_slug_and_matches_id(self):
+        os.environ["DEV_TO_API_KEY"] = "dk"
+        os.environ["DEV_TO_ORG_ID"] = "17071"
+        os.environ.pop("DEV_TO_ORG_SLUG", None)
+
+        def fake_get(url, **kwargs):
+            self.assertIn("/organizations/freshly-funded", url)
+            return _Resp(200, {"id": 17071, "name": "freshly-funded", "username": "freshly-funded"})
+
+        with patch.object(smoke_test, "_http_get", side_effect=fake_get):
+            row = smoke_test.check_devto_org()
+        self.assertEqual(row.status, "PASS")
+        self.assertIn("17071", row.detail)
+
+    def test_devto_org_fails_when_id_mismatch(self):
+        os.environ["DEV_TO_API_KEY"] = "dk"
+        os.environ["DEV_TO_ORG_ID"] = "99999"
+        with patch.object(
+            smoke_test,
+            "_http_get",
+            return_value=_Resp(200, {"id": 17071, "username": "freshly-funded"}),
+        ):
+            row = smoke_test.check_devto_org()
         self.assertEqual(row.status, "FAIL")
-        self.assertIn("429", row.detail)
+        self.assertIn("99999", row.detail)
 
     def test_skipped_when_secret_missing(self):
         os.environ.pop("APOLLO_API_KEY", None)
@@ -82,7 +100,8 @@ class SmokeExitCodeTests(unittest.TestCase):
         with patch.object(smoke_test, "run_credential_checks", return_value=[fail_row]):
             with patch.object(smoke_test, "run_unit_tests", return_value=True):
                 with patch.object(smoke_test, "devto_markdown_preview", return_value=("", True)):
-                    code = smoke_test.main()
+                    with patch("builtins.print"):
+                        code = smoke_test.main()
         self.assertEqual(code, 1)
 
 
