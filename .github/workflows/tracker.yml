@@ -6,12 +6,13 @@ on:
   workflow_dispatch:
     inputs:
       mode:
-        description: "full scrapes and emails. cache-only rewrites LatestReport from the stored list and sends no email."
+        description: "full = scrape + email. cache-only = refresh sheet cache, no email. smoke-test = validate secrets + unit tests only."
         type: choice
         default: full
         options:
           - full
           - cache-only
+          - smoke-test
 
 jobs:
   execute-pipeline:
@@ -35,6 +36,7 @@ jobs:
         run: uv pip install --system groq tavily-python gspread requests
 
       - name: Create Google Service Account Key
+        if: github.event.inputs.mode != 'smoke-test'
         run: |
           echo '${{ secrets.GCP_SA_KEY }}' > credentials.json
 
@@ -59,6 +61,8 @@ jobs:
         run: |
           if [ "${{ github.event.inputs.mode }}" = "cache-only" ]; then
             python script.py --cache-only
+          elif [ "${{ github.event.inputs.mode }}" = "smoke-test" ]; then
+            python smoke_test.py
           else
             python script.py
           fi
@@ -68,7 +72,7 @@ jobs:
         run: rm -f credentials.json
 
       - name: Persist Sourcing Report Data
-        if: always()
+        if: always() && github.event.inputs.mode != 'smoke-test'
         uses: actions/upload-artifact@v4
         with:
           name: sourcing-intelligence-data
@@ -76,7 +80,7 @@ jobs:
           if-no-files-found: ignore
 
       - name: Commit Cross-Run Ledger
-        if: always()
+        if: always() && github.event.inputs.mode != 'smoke-test'
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
