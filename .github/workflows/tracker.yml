@@ -1,12 +1,12 @@
 name: Weekly Founder Sourcing Pipeline
 
-# Monday schedule uses UTC. 3:30 UTC ≈ 9:00 IST. GitHub often DELAYS scheduled
+# Monday schedule uses UTC. 4:30 UTC ≈ 10:00 IST. GitHub often DELAYS scheduled
 # jobs (sometimes hours); compare createdAt in Actions history to this cron.
 # Only workflow_dispatch with mode smoke-test runs smoke_test.py — not the cron.
 
 on:
   schedule:
-    - cron: "30 3 * * 1"
+    - cron: "30 4 * * 1"
   workflow_dispatch:
     inputs:
       mode:
